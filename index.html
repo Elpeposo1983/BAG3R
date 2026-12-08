@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bag3r</title>
+<link rel="icon" href="icone.png">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icone-512.png">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bag3r">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9efe6,#0e1411);--panel:light-dark(#fff,#17201b);--ink:light-dark(#14201a,#e9f1ec);--mute:light-dark(#5d6b63,#93a39a);--me:light-dark(#d4f3c0,#1f5a3a);--them:light-dark(#fff,#222d27);--acc:#2fbf71;--acc2:#5b3fd1;--line:light-dark(#dbe2d8,#2a352f);--err:#e0452b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}body{height:100dvh}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+[hidden]{display:none!important}
+.btn{min-height:42px;padding:0 16px;border:0;border-radius:21px;background:var(--acc);color:#fff;font-weight:700}
+.btn.sec{background:var(--line);color:var(--ink)}.btn.roxo{background:var(--acc2)}
+.btn:disabled{opacity:.55;cursor:default}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.field span{font-size:13px;color:var(--mute)}
+.inp{height:44px;border:1px solid var(--line);border-radius:12px;padding:0 14px;font:16px "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);width:100%}
+.pw{position:relative}.pw .inp{padding-right:48px}
+.pw button{position:absolute;right:4px;top:4px;width:36px;height:36px;border:0;border-radius:10px;background:none;color:var(--mute)}
+.erro{color:var(--err);font-size:14px;min-height:20px;margin:4px 0 8px}
+/* entrada */
+#auth{height:100%;display:grid;place-items:center;padding:20px;overflow:auto}
+.card{width:min(380px,100%);background:var(--panel);border-radius:20px;padding:26px 22px;box-shadow:0 10px 40px rgba(0,0,0,.12)}
+.logo{display:flex;align-items:center;gap:10px;margin-bottom:6px}.logo img{width:44px;height:44px}
+.logo b{font-size:28px;letter-spacing:-.5px}
+.tabs{display:flex;gap:4px;background:var(--bg);border-radius:12px;padding:4px;margin:16px 0}
+.tabs button{flex:1;min-height:38px;border:0;border-radius:9px;background:none;color:var(--mute);font-weight:700}
+.tabs button[aria-selected=true]{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.small{font-size:13px;color:var(--mute)}
+/* app */
+#main{height:100%;display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr)}
+#side{display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line);min-height:0}
+.sh{display:flex;align-items:center;gap:8px;padding:12px 12px 10px}
+.sh b{flex:1;font-size:20px}
+.ib{width:40px;height:40px;border:0;border-radius:12px;background:var(--bg);color:var(--ink);display:grid;place-items:center;flex:none}
+.ib svg{width:20px;height:20px}
+#chats{flex:1;overflow:auto}
+.ci{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;background:none;color:inherit;text-align:left;border-top:1px solid var(--line)}
+.ci:hover,.ci.on{background:var(--bg)}
+.av{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;flex:none;font-size:17px}
+.ci .t{flex:1}.ci .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ci .t small{display:block;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.badge{background:var(--acc);color:#fff;border-radius:11px;min-width:22px;height:22px;padding:0 6px;font-size:12px;font-weight:800;display:grid;place-items:center}
+.empty{padding:28px 18px;color:var(--mute);text-align:center}
+#conv{display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.ch{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.ch .who{flex:1}.ch .who b{display:block;font-size:16px}.ch .who small{color:var(--mute);font-size:12px}
+#back{display:none}
+.gbtn{display:flex;align-items:center;gap:6px;height:40px;padding:0 14px;border:0;border-radius:20px;background:var(--acc2);color:#fff;font-weight:800}
+.gbtn svg{width:20px;height:20px}
+#msgs{flex:1;overflow:auto;padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:78%;padding:7px 11px 4px;border-radius:14px;background:var(--them);box-shadow:0 1px 1px rgba(0,0,0,.08);overflow-wrap:anywhere;white-space:pre-wrap}
+.m small{display:block;text-align:right;font-size:11px;color:var(--mute);white-space:nowrap}
+.m.me{align-self:flex-end;background:var(--me);border-bottom-right-radius:4px}.m.them{align-self:flex-start;border-bottom-left-radius:4px}
+.m img{display:block;max-width:100%;max-height:320px;border-radius:10px;cursor:zoom-in;margin:2px 0}
+.day{align-self:center;font-size:12px;color:var(--mute);background:var(--panel);padding:3px 10px;border-radius:9px;margin:6px 0}
+.duel{background:light-dark(#efe9ff,#2a2250)!important;white-space:normal;max-width:86%}
+.dh{display:flex;gap:10px;align-items:center}.dh svg{width:40px;height:40px;flex:none;background:#1c1733;border-radius:10px;padding:4px}
+.dh b{color:light-dark(#5b3fd1,#ffd23f)}.dh p{margin:0}
+.acc{display:block;width:100%;min-height:40px;margin-top:8px;border:0;border-radius:10px;background:var(--acc2);color:#fff;font-weight:800}
+.acc:disabled{background:light-dark(#d8d0f3,#3a3168);color:light-dark(#5b3fd1,#c8bff0);cursor:default}
+.res{align-self:center;display:flex;flex-direction:column;align-items:center;margin:6px 0;padding:10px 18px;border-radius:14px;background:#1c1733;color:#fff;text-align:center}
+.res span{font-size:12px;opacity:.75}.res b{font-size:17px}.res em{font-style:normal;font-weight:800;color:#ffd23f}
+.send{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;background:var(--panel);border-top:1px solid var(--line)}
+.send textarea{flex:1;min-height:44px;max-height:140px;resize:none;border:1px solid var(--line);border-radius:22px;padding:11px 16px;font:16px/1.35 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.send .ib{border-radius:50%;width:44px;height:44px}
+.send .go{background:var(--acc);color:#fff}
+#noconv{flex:1;display:grid;place-items:center;color:var(--mute);text-align:center;padding:20px}
+#noconv img{width:90px;opacity:.85}
+@media(max-width:700px){#main{grid-template-columns:minmax(0,1fr)}#main.inchat #side{display:none}#main:not(.inchat) #conv{display:none}#back{display:grid}#side{border:0}}
+/* diálogos */
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px;z-index:50}
+.dlg .card{max-height:calc(100vh - 32px);overflow:auto}
+.dlg h3{margin:0 0 12px;font-size:19px}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}
+.codes{font:14px/1.6 Consolas,monospace;background:var(--bg);border-radius:10px;padding:10px;max-height:240px;overflow:auto;white-space:pre}
+.stat{display:flex;gap:10px;margin:8px 0 14px}.stat div{flex:1;background:var(--bg);border-radius:12px;padding:8px 10px}.stat b{display:block;font-size:22px}
+textarea.inp{height:110px;padding:10px 14px;resize:vertical}
+#zoom{position:fixed;inset:0;background:rgba(0,0,0,.85);display:grid;place-items:center;z-index:60;cursor:zoom-out}#zoom img{max-width:96vw;max-height:94vh}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1c1733;color:#fff;padding:10px 16px;border-radius:12px;z-index:70;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.net{background:var(--err);color:#fff;text-align:center;font-size:13px;padding:4px}
+</style></head><body>
+
+<section id="auth" hidden>
+  <div class="card">
+    <div class="logo"><img src="icone.png" alt=""><b>Bag3r</b></div>
+    <p class="small" style="margin:0">Mensagens privadas, só por convite.</p>
+    <div class="tabs" role="tablist"><button id="tLogin" aria-selected="true">Entrar</button><button id="tSign" aria-selected="false">Criar conta</button></div>
+    <form id="fAuth">
+      <label class="field"><span>Nome de usuário</span><input class="inp" id="aUser" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_.]{3,20}" title="3 a 20 letras, números, ponto ou _"></label>
+      <label class="field"><span>Senha</span><div class="pw"><input class="inp" id="aPass" type="password" autocomplete="current-password" required minlength="8"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
+      <div id="signExtra" hidden>
+        <label class="field"><span>Repita a senha</span><div class="pw"><input class="inp" id="aPass2" type="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
+        <label class="field"><span>Código de convite</span><input class="inp" id="aInv" autocomplete="off" placeholder="BAG3R-XXXX-XXXX"></label>
+        <p class="small">A primeira conta criada vira administradora e não precisa de convite.</p>
+      </div>
+      <div class="erro" id="aErr"></div>
+      <button class="btn" id="aGo" style="width:100%">Entrar</button>
+    </form>
+  </div>
+</section>
+
+<section id="main" hidden>
+  <aside id="side">
+    <div class="sh"><b>Bag3r</b>
+      <button class="ib" id="bNew" aria-label="Nova conversa" title="Nova conversa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="ib" id="bCfg" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+    <div id="net" class="net" hidden>Sem conexão. Tentando de novo…</div>
+    <div id="chats"></div>
+  </aside>
+  <section id="conv">
+    <div id="noconv"><div><img src="icone.png" alt=""><p>Escolha uma conversa ou toque em <b>+</b> para começar.</p></div></div>
+    <div id="chatv" hidden style="display:flex;flex-direction:column;height:100%;min-height:0">
+      <div class="ch">
+        <button class="ib" id="back" aria-label="Voltar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div class="av" id="cAv"></div><div class="who"><b id="cName"></b><small>criptografado de ponta a ponta</small></div>
+        <button class="gbtn" id="bGames" aria-label="Jogos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L14 15h-4l-1 .6A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4z"/><path d="M7 11v3M5.5 12.5h3"/></svg>Jogos</button>
+      </div>
+      <div id="msgs"></div>
+      <form class="send" id="fSend">
+        <button type="button" class="ib" id="bPic" aria-label="Enviar foto" title="Enviar foto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg></button>
+        <input type="file" id="fPic" accept="image/*" hidden multiple>
+        <textarea id="txt" rows="1" placeholder="Mensagem" aria-label="Mensagem"></textarea>
+        <button class="ib go" aria-label="Enviar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg></button>
+      </form>
+    </div>
+  </section>
+</section>
+
+<div id="toast" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="games.js"></script>
+<script src="app.js"></script>
+</body></html>
