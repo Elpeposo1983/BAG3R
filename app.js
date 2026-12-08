@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '6.1.0';
+const VERSAO = '6.2.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -126,7 +126,7 @@ $('#fAuth').addEventListener('submit', async e => {
   try { signMode ? await signup(u, p, $('#aInv').value.trim()) : await login(u, p); }
   catch (er) { $('#aErr').textContent = er.message || 'Algo deu errado. Tente de novo.'; }
   finally { btn.disabled = false; btn.textContent = signMode ? 'Criar conta' : 'Entrar'; }
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(p => { if (p === 'granted' && ME) setupPush(false); }); } catch {}
 });
 
 async function login(username, password) {
@@ -174,6 +174,7 @@ async function startSession(user, username) {
   await renderList();
   listen(); await fetchInbox();
   if (ME.admin) checkLocalInvites();
+  afterLogin();
 }
 
 /* ---------- receber ---------- */
@@ -210,7 +211,7 @@ async function handle(env) {
   await sb.from('envelopes').delete().eq('id', env.id);
 }
 
-const KEEP = ['msg', 'img', 'audio', 'duel', 'duelres', 'gsys'];
+const KEEP = ['msg', 'img', 'audio', 'video', 'file', 'duel', 'duelres', 'gsys'];
 const okAvatar = a => typeof a === 'string' && a.length < 90000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(a);
 const cleanMembers = ms => Array.isArray(ms) ? ms.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').slice(0, 100).map(x => ({ id: x.id, name: x.name.slice(0, 20) })) : [];
 const cleanReply = r => r && typeof r.id === 'string' ? { id: r.id, name: String(r.name || '').slice(0, 20), text: String(r.text || '').slice(0, 120) } : null;
@@ -221,6 +222,10 @@ async function ingest(b) {
   const mine = b.from === ME.uid;
   if (!mine) { const s = await get('contacts', b.from); if (s && s.blocked) return; }
   if (b.t === 'call' || b.t === 'callans' || b.t === 'callend') return onCallSignal(b, mine);
+  if (b.t === 'rcpt') return onRcpt(b, mine);
+  if (b.t === 'typing') return onTyping(b, mine);
+  if (b.t === 'syncreq' || b.t === 'syncpart') return mine ? onSync(b) : undefined;
+  if (b.t === 'gkick') return onKick(b, mine);
   let chatId, c;
   if (b.group && typeof b.group.id === 'string') {
     chatId = b.group.id; c = await get('contacts', chatId);
@@ -251,14 +256,15 @@ async function ingest(b) {
   if (!KEEP.includes(b.t)) return;
   if (await get('msgs', b.id)) return;
   const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
-  if (b.t === 'img' || b.t === 'audio') m.media = await fetchMedia(b.media, b.t);
+  if (['img', 'audio', 'video', 'file'].includes(b.t)) m.media = await fetchMedia(b.media, b.t);
   await put('msgs', m);
+  if (!mine && b.t !== 'gsys') queueRcpt(b.from, m.fromName, 'd', m.id);
   c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c);
   const viewing = CUR === chatId && !document.hidden;
   if (!mine && !viewing) c.unread = (c.unread || 0) + 1;
   await put('contacts', c);
   renderList();
-  if (CUR === chatId) { headerFor(c); renderMsgs(); }
+  if (CUR === chatId) { headerFor(c); renderMsgs(); if (viewing) markRead(chatId); }
   if (!mine && !viewing) notify(c.name, (c.group ? m.fromName + ': ' : '') + preview(m, c, true));
 }
 async function fetchMedia(md, t) {
@@ -267,11 +273,11 @@ async function fetchMedia(md, t) {
   if (error) throw Object.assign(new Error('mídia'), { retry: !/not.?found|404/i.test(error.message || '') });
   const k = await crypto.subtle.importKey('raw', ub64(md.k), 'AES-GCM', false, ['decrypt']);
   const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(md.iv) }, k, await data.arrayBuffer());
-  const okType = t === 'img' ? /^image\/(jpeg|png|webp)$/ : /^audio\/(webm|mp4|ogg|mpeg|aac)(;[\w=.,\s-]*)?$/;
-  const type = okType.test(md.mime || '') ? md.mime : (t === 'img' ? 'image/jpeg' : 'audio/webm');
+  const okType = { img: /^image\/(jpeg|png|webp)$/, audio: /^audio\/(webm|mp4|ogg|mpeg|aac)(;[\w=.,\s-]*)?$/, video: /^video\/(mp4|webm|quicktime|3gpp)$/, file: /^[\w.+-]+\/[\w.+-]+$/ }[t];
+  const type = okType.test(md.mime || '') ? md.mime : { img: 'image/jpeg', audio: 'audio/webm', video: 'video/mp4', file: 'application/octet-stream' }[t];
   const blobId = crypto.randomUUID();
   await put('blobs', new Blob([raw], { type }), blobId);
-  return { blob: blobId, w: md.w | 0, h: md.h | 0, dur: +md.dur || 0 };
+  return { blob: blobId, w: md.w | 0, h: md.h | 0, dur: +md.dur || 0, name: md.name ? cleanName(md.name) : undefined, size: +md.size || 0 };
 }
 async function addSys(c, text, ts, t = 'sys') {
   const m = { id: crypto.randomUUID(), chat: c.id, from: '', mine: false, ts: +ts || Date.now(), t, text };
@@ -284,6 +290,8 @@ function preview(m, c, bare) {
   const who = !bare && m.mine ? 'Você: ' : '';
   if (m.t === 'img') return who + '📷 Foto';
   if (m.t === 'audio') return who + '🎤 Áudio';
+  if (m.t === 'video') return who + '🎬 Vídeo';
+  if (m.t === 'file') return who + '📎 ' + ((m.media && m.media.name) || 'Arquivo');
   if (m.t === 'sys' || m.t === 'calllog' || m.t === 'gsys') return m.text;
   if (m.t === 'duel') return (m.mine ? 'Você desafiou' : (m.fromName || c.name) + ' desafiou') + ' no ' + Games.name(m.game);
   if (m.t === 'duelres') return 'Resultado do desafio · ' + Games.name(m.game);
@@ -325,7 +333,7 @@ async function deliver(targets, full, mediaId) {
   for (const d of targets) {
     const b = JSON.stringify({ ...full, to: d.device_id });
     const inner = JSON.stringify({ b, s: await signStr(b), d: K.dev });
-    rows.push({ recipient_device: d.device_id, payload: await seal(d.public_key, te.encode(inner)), media_id: mediaId || null });
+    rows.push({ recipient_device: d.device_id, payload: await seal(d.public_key, te.encode(inner)), media_id: mediaId || null, kind: full.t === 'call' ? 'c' : (KEEP.includes(full.t) || full.t === 'gkick') ? 'm' : 's' });
   }
   if (!rows.length) return;
   const { error } = await sb.from('envelopes').insert(rows);
@@ -382,7 +390,7 @@ async function sendMedia(chat, blob, t, meta) {
     if (e2) throw e2;
     await sendBody(chat, { id, ts, t, reply, media: { id: md.id, path, k: b64(key), iv: b64(iv), mime: blob.type, ...meta } });
     m.status = 'sent';
-  } catch (e) { m.status = 'failed'; toast(t === 'img' ? 'A foto não foi enviada. Tente de novo.' : 'O áudio não foi enviado. Tente de novo.'); }
+  } catch (e) { m.status = 'failed'; toast({ img: 'A foto não foi enviada', audio: 'O áudio não foi enviado', video: 'O vídeo não foi enviado', file: 'O arquivo não foi enviado' }[t] + '. Tente de novo.'); }
   await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = ts; c.preview = preview(m, c); await put('contacts', c);
   if (CUR === chat.id) renderMsgs(); renderList();
@@ -408,16 +416,18 @@ function dayLabel(ts) {
 }
 async function blobUrl(id) { if (urls.has(id)) return urls.get(id); const b = await get('blobs', id); if (!b) return ''; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
 
+const ciHtml = c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
 async function renderList() {
   if (!DB) return;
   const cs = (await all('contacts')).sort((a, b) => (b.last || 0) - (a.last || 0));
-  const el = $('#chats');
-  if (!cs.length) { el.innerHTML = '<div class="empty">Nenhuma conversa ainda.<br>Toque em <b>+</b> e digite o nome de usuário da pessoa, ou crie um grupo.</div>'; return; }
-  el.innerHTML = cs.map(c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`).join('');
   const total = cs.reduce((a, c) => a + (c.unread || 0), 0);
   document.title = total ? `(${total}) Bag3r` : 'Bag3r';
+  if ($('#q').value.trim()) return doSearch();
+  const el = $('#chats');
+  if (!cs.length) { el.innerHTML = '<div class="empty">Nenhuma conversa ainda.<br>Toque em <b>+</b> e digite o nome de usuário da pessoa, ou crie um grupo.</div>'; return; }
+  el.innerHTML = cs.map(ciHtml).join('');
 }
-$('#chats').addEventListener('click', e => { const b = e.target.closest('.ci'); if (b) openChat(b.dataset.id); });
+$('#chats').addEventListener('click', async e => { const b = e.target.closest('.ci'); if (!b) return; await openChat(b.dataset.id); if (b.dataset.m) setTimeout(() => jumpTo(b.dataset.m), 150); });
 
 function headerFor(c) {
   $('#cName').textContent = c.name; $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
@@ -426,16 +436,17 @@ function headerFor(c) {
   const bb = $('#blockbar');
   if (c.blocked || c.left) {
     bb.hidden = false; $('#fSend').hidden = true; $('#recbar').hidden = true;
-    bb.innerHTML = c.blocked ? `Você bloqueou ${esc(c.name)}. <button class="btn sec" id="unblk">Desbloquear</button>` : 'Você saiu deste grupo.';
+    bb.innerHTML = c.blocked ? `Você bloqueou ${esc(c.name)}. <button class="btn sec" id="unblk">Desbloquear</button>` : 'Você não faz mais parte deste grupo.';
     const u = bb.querySelector('#unblk'); if (u) u.onclick = () => setBlocked(c.id, false);
   } else { bb.hidden = true; if (!REC) $('#fSend').hidden = false; }
+  updateSub();
 }
 async function openChat(id) {
   const c = await get('contacts', id); if (!c) return;
   CUR = id; c.unread = 0; await put('contacts', c);
   $('#noconv').hidden = true; $('#chatv').hidden = false; $('#main').classList.add('inchat');
   takeReply(); headerFor(c);
-  await renderMsgs(); renderList(); if (window.innerWidth > 700) $('#txt').focus();
+  await renderMsgs(); renderList(); markRead(id); loadPresence(c); if (window.innerWidth > 700) $('#txt').focus();
 }
 $('#back').onclick = () => { CUR = null; $('#main').classList.remove('inchat'); $('#chatv').hidden = true; $('#noconv').hidden = false; renderList(); };
 
@@ -456,7 +467,19 @@ async function renderMsgs() {
   box.replaceChildren(frag);
   if (stick || ms.length && ms[ms.length - 1].mine) box.scrollTop = box.scrollHeight;
 }
-function stamp(m) { const s = document.createElement('small'); s.textContent = hhmm(m.ts) + (m.mine ? { sending: ' · enviando', sent: ' ✓', failed: ' · não enviada, toque para tentar de novo' }[m.status] || '' : ''); return s; }
+function stamp(m, c) {
+  const s = document.createElement('small'); s.textContent = hhmm(m.ts);
+  if (!m.mine) return s;
+  if (m.status === 'sending') s.textContent += ' · enviando';
+  else if (m.status === 'failed') s.textContent += ' · não enviada, toque para tentar de novo';
+  else {
+    const need = c && c.group ? Math.max(1, (c.members || []).length - 1) : 1;
+    const rd = (m.rd || []).length >= need, dl = (m.dlv || []).length >= need;
+    const t = document.createElement('span'); t.className = 'tick' + (rd ? ' lido' : ''); t.textContent = rd || dl ? ' ✓✓' : ' ✓';
+    t.title = rd ? 'Lida' : dl ? 'Entregue' : 'Enviada'; s.appendChild(t);
+  }
+  return s;
+}
 async function msgEl(m, c, byId, answered) {
   const el = document.createElement('div'); el.dataset.id = m.id;
   if (m.t === 'sys' || m.t === 'gsys' || m.t === 'calllog') { el.className = 'sys'; el.textContent = m.text + (m.t === 'calllog' ? ' · ' + hhmm(m.ts) : ''); return el; }
@@ -470,7 +493,7 @@ async function msgEl(m, c, byId, answered) {
   }
   el.className = 'm ' + (m.mine ? 'me' : 'them');
   if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = m.fromName || '?'; el.appendChild(w); }
-  if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m)); bindMenu(el, m, c); return el; }
+  if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
   if (m.reply) {
     const q = document.createElement('div'); q.className = 'q';
     q.innerHTML = `<b>${esc(m.reply.name === ME.username ? 'Você' : m.reply.name)}</b>${esc(m.reply.text)}`;
@@ -492,10 +515,18 @@ async function msgEl(m, c, byId, answered) {
     if (m.media) a.src = await blobUrl(m.media.blob);
     el.appendChild(a);
     if (m.media && m.media.dur) { const d = document.createElement('span'); d.className = 'small'; d.textContent = '🎤 ' + fmt(m.media.dur); el.appendChild(d); }
+  } else if (m.t === 'video') {
+    const v = document.createElement('video'); v.controls = true; v.preload = 'metadata'; v.playsInline = true; v.className = 'vid';
+    if (m.media) v.src = await blobUrl(m.media.blob); el.appendChild(v);
+  } else if (m.t === 'file') {
+    const a = document.createElement('a'); a.className = 'file'; a.download = (m.media && m.media.name) || 'arquivo';
+    if (m.media) a.href = await blobUrl(m.media.blob);
+    a.innerHTML = `<span class="fi">📎</span><span><b>${esc(a.download)}</b><small>${fmtSize(m.media && m.media.size)}</small></span>`;
+    el.appendChild(a);
   } else {
     el.appendChild(document.createTextNode(m.text));
   }
-  el.appendChild(stamp(m));
+  el.appendChild(stamp(m, c));
   if (m.mine && m.status === 'failed' && m.out) { el.style.cursor = 'pointer'; el.onclick = () => retry(m, c); }
   bindMenu(el, m, c);
   return el;
@@ -513,7 +544,7 @@ function bindMenu(el, m, c) {
 }
 $('#msgs').addEventListener('scroll', () => clearTimeout(LP), { passive: true });
 function msgMenu(m, c) {
-  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio'].includes(m.t);
+  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio', 'video', 'file'].includes(m.t);
   const d = dialog(`<div class="menu1">
     ${!m.deleted && !c.blocked && !c.left ? '<button data-a="rep">Responder</button>' : ''}
     ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
@@ -552,7 +583,7 @@ $('#fSend').addEventListener('submit', async e => {
   const c = await get('contacts', CUR); sendLocal(c, { t: 'msg', text: v.slice(0, 8000), reply: takeReply() });
 });
 $('#bPic').onclick = () => $('#fPic').click();
-$('#fPic').onchange = async e => { const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendImage(c, f); e.target.value = ''; };
+$('#fPic').onchange = async e => { const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendFile(c, f); e.target.value = ''; };
 txt.addEventListener('paste', async e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && CUR) { e.preventDefault(); sendImage(await get('contacts', CUR), f); } });
 
 /* áudio */
@@ -624,7 +655,7 @@ function iceDone(pc) {
   });
 }
 function makePC() {
-  const pc = new RTCPeerConnection({ iceServers: ICE });
+  const pc = new RTCPeerConnection({ iceServers: ICE_NOW });
   pc.ontrack = e => {
     const s = e.streams[0];
     if (e.track.kind === 'video') { const v = $('#vRemote'); v.srcObject = s; v.classList.add('on'); $('.cinfo').style.visibility = 'hidden'; }
@@ -667,6 +698,7 @@ async function startCall(video) {
   if (CALL) { toast('Já existe uma chamada em andamento.'); return; }
   if (c.blocked) { toast('Desbloqueie para ligar.'); return; }
   if (!navigator.mediaDevices || !window.RTCPeerConnection) { toast('Este aparelho não faz chamadas pelo navegador.'); return; }
+  await loadIce();
   let local; try { local = await getMedia(video); } catch { toast(video ? 'Permita câmera e microfone para a videochamada.' : 'Permita o microfone para ligar.'); return; }
   const pc = makePC(); local.getTracks().forEach(t => pc.addTrack(t, local));
   const C = CALL = { id: crypto.randomUUID(), chat: c, pc, local, video: !!video, role: 'out' };
@@ -710,6 +742,7 @@ $('#bVideo').onclick = () => startCall(true);
 $('#cAccept').onclick = async () => {
   const C = CALL; if (!C || C.role !== 'in' || C.accepted) return;
   C.accepted = true; stopRing(); clearTimeout(C.timeout);
+  await loadIce();
   let local;
   try { local = await getMedia(C.video); }
   catch { try { local = await getMedia(false); C.video = false; } catch { toast('Permita o microfone para atender.'); endCall(null, true); return; } }
@@ -775,7 +808,7 @@ $('#bNew').onclick = () => {
 $('#bMenu').onclick = async () => {
   const c = await get('contacts', CUR); if (!c) return;
   const d = dialog(`<h3>${esc(c.name)}</h3><div class="menu1">
-    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}` : `<button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(c.name)}</button>`}
+    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(c.name)}</button>`}
     <button data-a="clr" class="perigo">Apagar conversa</button>
     ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
     <button data-x>Fechar</button></div>`);
@@ -785,6 +818,7 @@ $('#bMenu').onclick = async () => {
     if (a === 'mem') dialog(`<h3>Participantes</h3><div class="mlist">${(c.members || []).map(m => `<label>${esc(m.id === ME.uid ? 'Você' : m.name)}${m.id === c.owner ? ' <span class="small">(criou o grupo)</span>' : ''}</label>`).join('')}</div><div class="row"><button class="btn" data-x>Fechar</button></div>`);
     if (a === 'add') addMembers(c);
     if (a === 'ren') renameGroup(c);
+    if (a === 'rem') removeMember(c);
     if (a === 'clr') confirmDlg('Apagar todas as mensagens desta conversa neste aparelho?', async () => { for (const m of await byChat(c.id)) await delKey('msgs', m.id); c.preview = ''; await put('contacts', c); renderMsgs(); renderList(); });
     if (a === 'sair') confirmDlg(`Sair do grupo "${c.name}"?`, async () => {
       try { await sendBody(c, { id: crypto.randomUUID(), t: 'gleave' }); } catch {}
@@ -832,12 +866,14 @@ $('#bCfg').onclick = async () => {
   <div class="menu1" style="margin-top:12px">
   <button data-a="foto">Foto de perfil</button>
   <button data-a="senha">Trocar minha senha</button>
+  ${DESKTOP ? '' : '<button data-a="push">Ativar avisos de mensagem</button>'}
+  <button data-a="sync">Trazer conversas de outro aparelho</button>
   ${ME.admin ? '<button data-a="inv">Convites</button><button data-a="reset">Redefinir a senha de alguém</button>' : ''}
   <button data-a="bk">Fazer backup cifrado</button>
   <button data-a="rs">Restaurar backup</button>
   <button data-a="out" class="perigo">Sair desta conta</button>
   <button data-x>Fechar</button></div><input type="file" id="avIn" accept="image/*" hidden>`);
-  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout })[a](); };
+  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
   d.querySelector('#avIn').onchange = async e => { const f = e.target.files[0]; d.remove(); if (f) setAvatar(f); };
 };
 async function setAvatar(file) {
@@ -876,6 +912,249 @@ function resetDialog() {
   };
 }
 async function logout() { try { if (CH) await sb.removeChannel(CH); await sb.auth.signOut(); } catch {} location.reload(); }
+
+/* ---------- 6.2: presença, avisos, recibos, digitando, arquivos, transferência, grupos, busca ---------- */
+const cleanName = n => String(n || 'arquivo').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120);
+const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : (b / 1048576).toFixed(1).replace('.', ',') + ' MB';
+const MAXB = 25 * 1024 * 1024;
+async function sendFile(chat, f) {
+  if (/^image\/(jpeg|png|webp|heic|heif|bmp)$/.test(f.type)) return sendImage(chat, f);
+  if (f.size > MAXB) { toast(`"${f.name}" passa de 25 MB e não pode ser enviado.`); return; }
+  if (/^video\/(mp4|webm|quicktime|3gpp)$/.test(f.type)) return sendMedia(chat, f, 'video', { size: f.size });
+  return sendMedia(chat, f, 'file', { name: cleanName(f.name), size: f.size });
+}
+
+/* presença ("online", "visto por último") e aviso de "digitando…" */
+let BEAT = null, PRES = { chat: null, text: '' };
+const TYPING = new Map();
+async function beat() { if (!K || document.hidden) return; try { await sb.from('devices').update({ last_seen: new Date().toISOString() }).eq('id', K.dev); } catch {} }
+function seenLabel(ts) { const d = dayLabel(ts); return (d === 'Hoje' ? 'hoje' : d === 'Ontem' ? 'ontem' : 'em ' + d) + ' às ' + hhmm(ts); }
+async function loadPresence(c) {
+  if (!c || c.group) { PRES = { chat: c && c.id, text: '' }; return updateSub(); }
+  try {
+    const { data } = await sb.from('devices').select('last_seen').eq('user_id', c.id);
+    const last = Math.max(0, ...(data || []).map(d => Date.parse(d.last_seen) || 0));
+    PRES = { chat: c.id, text: !last ? '' : Date.now() - last < 60000 ? 'online' : 'visto por último ' + seenLabel(last) };
+  } catch {}
+  updateSub();
+}
+async function updateSub() {
+  if (!CUR) return; const c = await get('contacts', CUR); if (!c) return;
+  const el = $('#chatv .who small'), ty = TYPING.get(CUR);
+  if (ty && ty.until > Date.now()) { el.textContent = c.group ? `${ty.name} está digitando…` : 'digitando…'; return; }
+  el.textContent = c.group ? `${(c.members || []).length} participantes` : (PRES.chat === CUR && PRES.text) || 'criptografado de ponta a ponta';
+}
+function onTyping(b, mine) {
+  if (mine || Date.now() - (+b.ts || 0) > 8000) return;
+  const chat = b.group && b.group.id ? b.group.id : b.from;
+  TYPING.set(chat, { name: String(b.name || '').slice(0, 20), until: Date.now() + 6000 });
+  if (CUR === chat) { updateSub(); setTimeout(updateSub, 6100); }
+}
+let TY = 0;
+$('#txt').addEventListener('input', async () => {
+  if (!CUR || Date.now() - TY < 4000 || !$('#txt').value.trim()) return;
+  TY = Date.now();
+  const c = await get('contacts', CUR); if (!c || c.blocked || c.left) return;
+  try { await deliver(await recipients(c, { own: false }), stampBody(c, { id: crypto.randomUUID(), t: 'typing' })); } catch {}
+});
+$('#fSend').addEventListener('submit', () => { TY = 0; });
+
+/* entregue e lido (✓✓) */
+const RQ = new Map(); let RT = null, RS = null;
+const renderSoon = () => { clearTimeout(RS); RS = setTimeout(renderMsgs, 120); };
+function queueRcpt(to, name, k, id) {
+  if (!to || !name) return;
+  const key = to + '|' + k, e = RQ.get(key) || { to, name, k, refs: [] };
+  e.refs.push(id); RQ.set(key, e); clearTimeout(RT); RT = setTimeout(flushRcpt, 700);
+}
+async function flushRcpt() {
+  const items = [...RQ.values()]; RQ.clear();
+  for (const e of items) {
+    try {
+      const c = await get('contacts', e.to); if (c && c.blocked) continue;
+      const targets = (await devicesOf(e.name)).filter(d => d.user_id === e.to);
+      for (let i = 0; i < e.refs.length; i += 300) await deliver(targets, stampBody({ id: e.to, name: e.name }, { id: crypto.randomUUID(), t: 'rcpt', k: e.k, refs: e.refs.slice(i, i + 300) }));
+    } catch {}
+  }
+}
+async function markRead(chatId) {
+  if (document.hidden || !chatId) return;
+  for (const m of await byChat(chatId)) {
+    if (m.mine || m.readSent || !m.from || m.t === 'gsys' || !KEEP.includes(m.t)) continue;
+    m.readSent = true; await put('msgs', m); queueRcpt(m.from, m.fromName, 'r', m.id);
+  }
+}
+async function onRcpt(b, mine) {
+  if (mine || !Array.isArray(b.refs)) return;
+  let touched = null;
+  for (const id of b.refs.slice(0, 300)) {
+    if (typeof id !== 'string') continue;
+    const m = await get('msgs', id); if (!m || !m.mine) continue;
+    const d = new Set(m.dlv || []), r = new Set(m.rd || []);
+    d.add(b.from); if (b.k === 'r') r.add(b.from);
+    m.dlv = [...d]; m.rd = [...r]; await put('msgs', m); touched = m.chat;
+  }
+  if (touched && CUR === touched) renderSoon();
+}
+
+/* avisos com o app fechado (celular) */
+const b64uBytes = s => ub64(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+async function setupPush(ask) {
+  if (DESKTOP || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'sem';
+  if (Notification.permission === 'default' && ask) { try { await Notification.requestPermission(); } catch {} }
+  if (Notification.permission !== 'granted') return Notification.permission === 'denied' ? 'negado' : 'pendente';
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const { data: key } = await sb.rpc('bag3r_vapid'); if (!key) return 'erro';
+    const appKey = b64uBytes(key);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey && b64(sub.options.applicationServerKey) !== b64(appKey)) { await sub.unsubscribe(); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+    const j = sub.toJSON();
+    const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, device_id: K.dev, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+    return error ? 'erro' : 'ok';
+  } catch (e) { console.warn('avisos', e); return 'erro'; }
+}
+async function pushDialog() {
+  const r = await setupPush(true);
+  const msg = {
+    ok: 'Avisos ativados. Você vai ser avisado de mensagens novas mesmo com o Bag3r fechado.',
+    negado: 'Os avisos estão bloqueados para o Bag3r. Libere nas configurações do navegador ou do celular (Notificações) e tente de novo.',
+    pendente: 'Os avisos não foram liberados.',
+    sem: /iPhone|iPad/.test(navigator.userAgent) ? 'No iPhone, os avisos só funcionam com o Bag3r adicionado à Tela de Início (Compartilhar → Adicionar à Tela de Início). Abra por lá e tente de novo.' : 'Este navegador não aceita avisos com o app fechado.',
+    erro: 'Não consegui ativar os avisos agora. Tente de novo em instantes.',
+  }[r];
+  dialog(`<h3>Avisos</h3><p>${esc(msg)}</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+}
+function closePushNotes() { try { if (!DESKTOP && navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.getNotifications({ tag: 'bag3r-novas' })).then(ns => ns.forEach(n => n.close())).catch(() => {}); } catch {} }
+
+/* servidor de apoio das chamadas (TURN) */
+let ICE_NOW = ICE, ICE_AT = 0;
+async function loadIce() {
+  if (Date.now() - ICE_AT < 3600e3) return;
+  try {
+    const { data } = await sb.auth.getSession();
+    const r = await fetch(SB_URL + '/functions/v1/turn', { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + (data.session && data.session.access_token) }, signal: AbortSignal.timeout(3500) });
+    const j = await r.json();
+    if (Array.isArray(j) && j.length) { ICE_NOW = j; ICE_AT = Date.now(); }
+  } catch {}
+}
+
+/* histórico em aparelho novo */
+async function exportData() {
+  const contacts = await all('contacts'), msgs = (await all('msgs')).map(m => { const { out, ...r } = m; return r; });
+  const keys = await idb(st('blobs').getAllKeys()), blobs = {};
+  for (const k of keys) { const b = await get('blobs', k); if (b) blobs[k] = { t: b.type, d: b64(await b.arrayBuffer()) }; }
+  return { v: 6, user: ME.uid, contacts, msgs, blobs, avatar: await get('kv', 'avatar') };
+}
+async function importData(data) {
+  if (data.user !== ME.uid) throw new Error('outra conta');
+  for (const [k, b] of Object.entries(data.blobs || {})) await put('blobs', new Blob([ub64(b.d)], { type: b.t }), k);
+  for (const m of data.msgs || []) if (!(await get('msgs', m.id))) await put('msgs', m);
+  for (const c of data.contacts || []) { const old = await get('contacts', c.id); await put('contacts', old ? { ...c, ...old, last: Math.max(old.last || 0, c.last || 0) } : { ...c, unread: 0 }); }
+  if (data.avatar && !(await get('kv', 'avatar'))) await put('kv', data.avatar, 'avatar');
+  renderList(); if (CUR) renderMsgs();
+}
+const myOtherDevices = async () => (await devicesOf(ME.username, true)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev);
+async function requestSync() {
+  const targets = await myOtherDevices();
+  if (!targets.length) { toast('Não há outro aparelho seu conectado ao Bag3r.'); return; }
+  await deliver(targets, stampBody({ id: ME.uid, name: ME.username }, { id: crypto.randomUUID(), t: 'syncreq', dev: K.dev, plat: PLATAFORMA }));
+  toast('Pedido enviado. Abra o Bag3r no outro aparelho e confirme lá.', 7000);
+}
+async function offerSync() {
+  try {
+    if ((await idb(st('msgs').count())) > 0) return;
+    if (!(await myOtherDevices()).length) return;
+    const d = dialog(`<h3>Trazer suas conversas?</h3><p>Este aparelho está sem conversas. Posso pedir para outro aparelho seu, que esteja com o Bag3r aberto, enviar o histórico pra cá, criptografado.</p><div class="row"><button class="btn sec" data-x>Agora não</button><button class="btn" id="ok">Pedir</button></div>`);
+    d.querySelector('#ok').onclick = () => { d.remove(); requestSync().catch(() => toast('Sem conexão com o servidor.')); };
+  } catch {}
+}
+const PLATN = { windows: 'computador Windows', android: 'celular Android', ios: 'iPhone', web: 'navegador' };
+async function onSync(b) {
+  if (b.t === 'syncreq') {
+    if (b.dev === K.dev || Date.now() - (+b.ts || 0) > 10 * 60000) return;
+    const d = dialog(`<h3>Enviar suas conversas?</h3><p>Um aparelho seu (${esc(PLATN[b.plat] || 'novo aparelho')}) pediu o histórico de conversas. Só aceite se foi você que pediu.</p><div class="row"><button class="btn sec" data-x>Recusar</button><button class="btn" id="ok">Enviar</button></div>`);
+    d.querySelector('#ok').onclick = async () => { d.remove(); toast('Enviando conversas…', 10000); try { await sendSync(b.dev); toast('Conversas enviadas para o outro aparelho.'); } catch (e) { toast('Não consegui enviar as conversas.'); } };
+    return;
+  }
+  const md = b.media || {};
+  if (typeof b.sid !== 'string' || !(b.n > 0) || b.n > 60 || !(b.i >= 0 && b.i < b.n)) return;
+  const { data, error } = await sb.storage.from('transit').download(md.path);
+  if (error) throw Object.assign(new Error('parte'), { retry: !/not.?found|404/i.test(error.message || '') });
+  const k = await crypto.subtle.importKey('raw', ub64(md.k), 'AES-GCM', false, ['decrypt']);
+  const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(md.iv) }, k, await data.arrayBuffer()));
+  await put('kv', raw, `sync:${b.sid}:${b.i}`);
+  for (let i = 0; i < b.n; i++) if (!(await get('kv', `sync:${b.sid}:${i}`))) return;
+  const parts = [];
+  for (let i = 0; i < b.n; i++) { parts.push(await get('kv', `sync:${b.sid}:${i}`)); await delKey('kv', `sync:${b.sid}:${i}`); }
+  try { await importData(JSON.parse(td.decode(await new Blob(parts).arrayBuffer()))); toast('Conversas trazidas do outro aparelho.'); }
+  catch { toast('Não consegui ler as conversas recebidas.'); }
+}
+async function sendSync(dev) {
+  const target = (await myOtherDevices()).filter(d => d.device_id === dev);
+  if (!target.length) throw new Error('aparelho não encontrado');
+  const bytes = te.encode(JSON.stringify(await exportData()));
+  const sid = crypto.randomUUID(), PART = 20 * 1024 * 1024, n = Math.max(1, Math.ceil(bytes.length / PART));
+  const key = crypto.getRandomValues(new Uint8Array(32)), k = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  for (let i = 0; i < n; i++) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, bytes.subarray(i * PART, (i + 1) * PART));
+    const { data: md, error } = await sb.from('media').insert({ size_bytes: ct.byteLength }).select('id').single(); if (error) throw error;
+    const path = ME.uid + '/' + md.id;
+    const up = await sb.storage.from('transit').upload(path, new Blob([ct]), { contentType: 'application/octet-stream' }); if (up.error) throw up.error;
+    await deliver(target, stampBody({ id: ME.uid, name: ME.username }, { id: crypto.randomUUID(), t: 'syncpart', sid, i, n, media: { id: md.id, path, k: b64(key), iv: b64(iv) } }), md.id);
+  }
+}
+
+/* remover alguém do grupo (só quem criou) */
+function removeMember(c) {
+  const others = (c.members || []).filter(m => m.id !== ME.uid);
+  const d = dialog(`<h3>Remover do grupo</h3><div class="menu1">${others.map(m => `<button data-id="${esc(m.id)}" class="perigo">${esc(m.name)}</button>`).join('') || '<span class="small">Não há outras pessoas no grupo.</span>'}<button data-x>Cancelar</button></div>`);
+  d.onclick = e => {
+    const id = e.target.dataset.id; if (!id) return; d.remove();
+    const x = others.find(m => m.id === id); if (!x) return;
+    confirmDlg(`Remover ${x.name} do grupo?`, async () => {
+      c.members = c.members.filter(m => m.id !== id);
+      try { const t = (await devicesOf(x.name, true)).filter(dv => dv.user_id === x.id); await deliver(t, stampBody({ id: x.id, name: x.name }, { id: crypto.randomUUID(), t: 'gkick', gid: c.id, gname: c.name })); } catch {}
+      await groupChange(c, `${ME.username} removeu ${x.name}`);
+    });
+  };
+}
+async function onKick(b, mine) {
+  if (mine || typeof b.gid !== 'string') return;
+  const c = await get('contacts', b.gid);
+  if (!c || !c.group || c.owner !== b.from) return;
+  c.left = true; c.members = (c.members || []).filter(m => m.id !== ME.uid); c.gts = Date.now(); await put('contacts', c);
+  await addSys(c, `Você foi removido do grupo por ${String(b.name || '').slice(0, 20)}`);
+  if (CUR === c.id) headerFor(c);
+}
+
+/* busca */
+let QT = null;
+$('#q').addEventListener('input', () => { clearTimeout(QT); QT = setTimeout(() => $('#q').value.trim() ? doSearch() : renderList(), 200); });
+function snip(t, q) { const i = t.toLowerCase().indexOf(q); const a = Math.max(0, i - 30); return (a ? '…' : '') + t.slice(a, i + q.length + 50) + (i + q.length + 50 < t.length ? '…' : ''); }
+async function doSearch() {
+  const q = $('#q').value.trim().toLowerCase(); if (!q) return renderList();
+  const cs = await all('contacts'), byId = new Map(cs.map(c => [c.id, c]));
+  const chats = cs.filter(c => c.name.toLowerCase().includes(q));
+  const ms = q.length < 2 ? [] : (await all('msgs')).filter(m => !m.deleted && m.text && m.t !== 'sys' && m.text.toLowerCase().includes(q)).sort((a, b) => b.ts - a.ts).slice(0, 60);
+  $('#chats').innerHTML = (chats.length ? '<div class="sec">Conversas</div>' + chats.map(ciHtml).join('') : '') +
+    (ms.length ? '<div class="sec">Mensagens</div>' + ms.map(m => { const c = byId.get(m.chat) || { id: m.chat, name: '?' }; return `<button class="ci" data-id="${esc(c.id)}" data-m="${esc(m.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)} <span class="small">· ${esc(dayLabel(m.ts))}</span></b><small>${esc(snip(m.text, q))}</small></div></button>`; }).join('') : '') ||
+    '<div class="empty">Nada encontrado.</div>';
+}
+
+async function afterLogin() {
+  beat(); clearInterval(BEAT); BEAT = setInterval(beat, 25000);
+  closePushNotes();
+  if (!DESKTOP && 'Notification' in window && Notification.permission === 'granted') setupPush(false);
+  setTimeout(offerSync, 1500);
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !ME) return;
+  beat(); closePushNotes();
+  if (CUR) { markRead(CUR); loadPresence(await get('contacts', CUR)); }
+});
 
 /* ---------- convites (administrador) ---------- */
 const ALFA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -980,6 +1259,7 @@ document.addEventListener('visibilitychange', async () => {
   if (CUR) { const c = await get('contacts', CUR); if (c && c.unread) { c.unread = 0; await put('contacts', c); renderList(); } }
 });
 setInterval(() => { if (ME) fetchInbox(); }, 60000);
+setInterval(async () => { if (ME && CUR && !document.hidden) loadPresence(await get('contacts', CUR)); }, 30000);
 
 /* ---------- início ---------- */
 (async () => {
