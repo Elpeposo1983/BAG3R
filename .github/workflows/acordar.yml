@@ -1,0 +1,30 @@
+# Mantém o servidor do Bag3r (Supabase grátis) acordado: o plano grátis pausa
+# depois de 7 dias sem uso. Roda a cada 2 dias e registra a data em .acordado,
+# para o GitHub não desligar a rotina por falta de atividade no repositório.
+name: Manter servidor acordado
+on:
+  schedule:
+    - cron: '17 11 */2 * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  acordar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chamar o servidor
+        env:
+          KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68
+        run: |
+          curl -fsS -X POST "https://kilrigxkhxhuqxdwenqn.supabase.co/rest/v1/rpc/bag3r_email" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d '{"p_username":"acordar"}'
+      - name: Registrar atividade
+        run: |
+          date -u +%FT%TZ > .acordado
+          git config user.name "bag3r-bot"
+          git config user.email "bag3r-bot@users.noreply.github.com"
+          git add .acordado
+          git commit -m "Servidor acordado" || true
+          git push
