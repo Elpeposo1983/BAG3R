@@ -86,6 +86,32 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 #zoom{position:fixed;inset:0;background:rgba(0,0,0,.85);display:grid;place-items:center;z-index:60;cursor:zoom-out}#zoom img{max-width:96vw;max-height:94vh}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1c1733;color:#fff;padding:10px 16px;border-radius:12px;z-index:70;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.av img{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.m .q{border-left:3px solid var(--acc2);background:rgba(0,0,0,.05);border-radius:6px;padding:3px 8px;margin:2px 0 4px;font-size:13px;cursor:pointer;white-space:normal}
+.m .q b{display:block;font-size:12px;color:var(--acc2)}.m .who2{display:block;font-size:12px;font-weight:700;margin-bottom:1px}
+.m.del{font-style:italic;color:var(--mute)}
+.m audio{display:block;width:240px;max-width:100%;height:40px;margin:2px 0}
+.sys{align-self:center;font-size:12px;color:var(--mute);background:var(--panel);padding:3px 10px;border-radius:9px;text-align:center}
+.m.flash{outline:3px solid #ffd23f}
+.replybar,.recbar,.blockbar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--panel);border-top:1px solid var(--line)}
+.replybar>div{flex:1;border-left:3px solid var(--acc2);padding-left:8px;font-size:13px;overflow:hidden}.replybar b{display:block;color:var(--acc2);font-size:12px}
+.replybar span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recbar .dot{width:12px;height:12px;border-radius:50%;background:var(--err);animation:pisca 1s infinite}.recbar b{min-width:42px}.recbar .small{flex:1}
+@keyframes pisca{50%{opacity:.2}}
+.blockbar{justify-content:center;font-size:14px;color:var(--mute)}
+.menu1{display:flex;flex-direction:column;gap:6px}.menu1 button{text-align:left;min-height:44px;border:0;border-radius:12px;background:var(--bg);color:var(--ink);padding:0 14px;font-weight:600}
+.menu1 button.perigo{color:var(--err)}
+.mlist{display:flex;flex-direction:column;gap:6px;margin:8px 0;max-height:300px;overflow:auto}.mlist label{display:flex;align-items:center;gap:10px;padding:6px 8px;background:var(--bg);border-radius:10px}
+.mlist input{width:20px;height:20px}
+#call{position:fixed;inset:0;z-index:80;background:#0d0b18;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:40px 16px 34px}
+#call video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}#call video:not(.on){display:none}
+#vLocal{inset:auto!important;right:14px;top:14px;width:110px!important;height:150px!important;border-radius:12px;border:2px solid #fff;z-index:2}
+.cinfo{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:8px;text-shadow:0 1px 4px #000}.cinfo b{font-size:24px}
+.av.big{width:96px;height:96px;font-size:38px}
+.cbtns{position:relative;z-index:2;display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+.cb{min-width:96px;min-height:54px;border:0;border-radius:27px;background:rgba(255,255,255,.18);color:#fff;font-weight:800;font-size:15px;padding:0 18px}
+.cb.red{background:#e0452b}.cb.green{background:#2fbf71}.cb.off{background:#fff;color:#111}
+@media(max-width:420px){.gbtn .gl{display:none}.gbtn{padding:0 10px}.ch{gap:6px}}
 .net{background:var(--err);color:#fff;text-align:center;font-size:13px;padding:4px}
 </style></head><body>
 
@@ -100,7 +126,7 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
       <div id="signExtra" hidden>
         <label class="field"><span>Repita a senha</span><div class="pw"><input class="inp" id="aPass2" type="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
         <label class="field"><span>Código de convite</span><input class="inp" id="aInv" autocomplete="off" placeholder="BAG3R-XXXX-XXXX"></label>
-        <p class="small">A primeira conta criada vira administradora e não precisa de convite.</p>
+        <p class="small">Só entra quem tem um código de convite.</p>
       </div>
       <div class="erro" id="aErr"></div>
       <button class="btn" id="aGo" style="width:100%">Entrar</button>
@@ -123,19 +149,34 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
       <div class="ch">
         <button class="ib" id="back" aria-label="Voltar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
         <div class="av" id="cAv"></div><div class="who"><b id="cName"></b><small>criptografado de ponta a ponta</small></div>
-        <button class="gbtn" id="bGames" aria-label="Jogos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L14 15h-4l-1 .6A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4z"/><path d="M7 11v3M5.5 12.5h3"/></svg>Jogos</button>
+        <button class="ib" id="bVoice" aria-label="Ligação de voz" title="Ligação de voz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
+        <button class="ib" id="bVideo" aria-label="Videochamada" title="Videochamada"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10l6-3v10l-6-3z"/></svg></button>
+        <button class="gbtn" id="bGames" aria-label="Jogos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L14 15h-4l-1 .6A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4z"/><path d="M7 11v3M5.5 12.5h3"/></svg><span class="gl">Jogos</span></button>
+        <button class="ib" id="bMenu" aria-label="Mais opções" title="Mais opções"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
       </div>
+      <div id="blockbar" class="blockbar" hidden></div>
       <div id="msgs"></div>
+      <div id="replybar" class="replybar" hidden><div><b id="rbName"></b><span id="rbText"></span></div><button type="button" class="ib" id="rbX" aria-label="Cancelar resposta">×</button></div>
+      <div id="recbar" class="recbar" hidden><span class="dot"></span><b id="recT">0:00</b><span class="small">Gravando…</span><button type="button" class="btn sec" id="recX">Cancelar</button><button type="button" class="btn" id="recOk">Enviar</button></div>
       <form class="send" id="fSend">
         <button type="button" class="ib" id="bPic" aria-label="Enviar foto" title="Enviar foto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg></button>
         <input type="file" id="fPic" accept="image/*" hidden multiple>
         <textarea id="txt" rows="1" placeholder="Mensagem" aria-label="Mensagem"></textarea>
+        <button type="button" class="ib" id="bMic" aria-label="Gravar áudio" title="Gravar áudio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         <button class="ib go" aria-label="Enviar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg></button>
       </form>
     </div>
   </section>
 </section>
 
+<section id="call" hidden>
+  <video id="vRemote" autoplay playsinline></video>
+  <video id="vLocal" autoplay playsinline muted></video>
+  <div class="cinfo"><div class="av big" id="callAv"></div><b id="callName"></b><span id="callState"></span></div>
+  <div class="cbtns" id="cIn"><button class="cb red" id="cDecline" aria-label="Recusar">Recusar</button><button class="cb green" id="cAccept" aria-label="Atender">Atender</button></div>
+  <div class="cbtns" id="cOn" hidden><button class="cb" id="cMute" aria-label="Microfone">Mudo</button><button class="cb" id="cCam" aria-label="Câmera">Câmera</button><button class="cb red" id="cEnd" aria-label="Desligar">Desligar</button></div>
+  <audio id="aRemote" autoplay></audio>
+</section>
 <div id="toast" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="games.js"></script>

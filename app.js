@@ -1,8 +1,8 @@
-// Bag3r v6 — cliente. O servidor (Supabase) só repassa envelopes cifrados;
+// Bag3r 6.1 — cliente. O servidor (Supabase) só repassa envelopes cifrados;
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '6.0.0';
+const VERSAO = '6.1.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -14,6 +14,7 @@ const ERR = {
   convite_invalido: 'Convite inválido, já usado ou vencido.',
   senha_curta: 'A senha precisa ter pelo menos 8 caracteres.',
   dados_incompletos: 'Preencha todos os campos.',
+  nao_encontrado: 'Não encontrei ninguém com esse nome.',
 };
 
 function toast(t, ms = 2800) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms); }
@@ -208,37 +209,85 @@ async function handle(env) {
   }
   await sb.from('envelopes').delete().eq('id', env.id);
 }
-const TYPES = ['msg', 'img', 'duel', 'duelres'];
+
+const KEEP = ['msg', 'img', 'audio', 'duel', 'duelres', 'gsys'];
+const okAvatar = a => typeof a === 'string' && a.length < 90000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(a);
+const cleanMembers = ms => Array.isArray(ms) ? ms.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').slice(0, 100).map(x => ({ id: x.id, name: x.name.slice(0, 20) })) : [];
+const cleanReply = r => r && typeof r.id === 'string' ? { id: r.id, name: String(r.name || '').slice(0, 20), text: String(r.text || '').slice(0, 120) } : null;
+const delKey = (n, k) => idb(st(n, 'readwrite').delete(k));
+
 async function ingest(b) {
-  if (!TYPES.includes(b.t) || typeof b.id !== 'string') return;
-  if (await get('msgs', b.id)) return;
-  const mine = b.from === ME.uid, peerId = mine ? b.peer : b.from, peerName = String(mine ? b.peerName : b.name).slice(0, 20);
-  const m = { id: b.id, chat: peerId, from: b.from, mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent' };
-  if (b.t === 'img') {
-    const md = b.media || {};
-    const { data, error } = await sb.storage.from('transit').download(md.path);
-    if (error) throw Object.assign(new Error('mídia'), { retry: !/not.?found|404/i.test(error.message || '') });
-    const k = await crypto.subtle.importKey('raw', ub64(md.k), 'AES-GCM', false, ['decrypt']);
-    const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(md.iv) }, k, await data.arrayBuffer());
-    const blobId = crypto.randomUUID();
-    await put('blobs', new Blob([raw], { type: /^image\//.test(md.mime) ? md.mime : 'image/jpeg' }), blobId);
-    m.media = { blob: blobId, w: md.w | 0, h: md.h | 0 };
+  if (typeof b.t !== 'string' || typeof b.id !== 'string') return;
+  const mine = b.from === ME.uid;
+  if (!mine) { const s = await get('contacts', b.from); if (s && s.blocked) return; }
+  if (b.t === 'call' || b.t === 'callans' || b.t === 'callend') return onCallSignal(b, mine);
+  let chatId, c;
+  if (b.group && typeof b.group.id === 'string') {
+    chatId = b.group.id; c = await get('contacts', chatId);
+    const g = b.group, gts = +g.ts || 0;
+    if (!c) c = { id: chatId, group: true, name: String(g.name || 'Grupo').slice(0, 40), members: cleanMembers(g.members), gts, owner: g.owner, unread: 0 };
+    else if (gts > (c.gts || 0)) { c.name = String(g.name || c.name).slice(0, 40); c.members = cleanMembers(g.members); c.gts = gts; }
+    if (c.members.some(x => x.id === ME.uid)) c.left = false;
+  } else {
+    chatId = mine ? b.peer : b.from;
+    c = (await get('contacts', chatId)) || { id: chatId, name: String(mine ? b.peerName : b.name).slice(0, 20), unread: 0 };
   }
+  if (!chatId) return;
+  if (b.t === 'del') {
+    const m = await get('msgs', b.ref);
+    if (m && m.from === b.from) { Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); if (CUR === m.chat) renderMsgs(); }
+    return;
+  }
+  if (b.t === 'profile') {
+    if (!b.group && !mine && okAvatar(b.avatar)) { c.avatar = b.avatar; await put('contacts', c); renderList(); if (CUR === chatId) headerFor(c); }
+    return;
+  }
+  if (b.t === 'gleave') {
+    if (!c.group) return;
+    c.members = (c.members || []).filter(x => x.id !== b.from); await put('contacts', c);
+    await addSys(c, (mine ? 'Você' : String(b.name).slice(0, 20)) + ' saiu do grupo', b.ts);
+    return;
+  }
+  if (!KEEP.includes(b.t)) return;
+  if (await get('msgs', b.id)) return;
+  const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
+  if (b.t === 'img' || b.t === 'audio') m.media = await fetchMedia(b.media, b.t);
   await put('msgs', m);
-  const c = (await get('contacts', peerId)) || { id: peerId, name: peerName, unread: 0 };
-  c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c.name);
-  const viewing = CUR === peerId && !document.hidden;
+  c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c);
+  const viewing = CUR === chatId && !document.hidden;
   if (!mine && !viewing) c.unread = (c.unread || 0) + 1;
   await put('contacts', c);
   renderList();
-  if (CUR === peerId) renderMsgs();
-  if (!mine && !viewing) notify(c.name, preview(m, c.name));
+  if (CUR === chatId) { headerFor(c); renderMsgs(); }
+  if (!mine && !viewing) notify(c.name, (c.group ? m.fromName + ': ' : '') + preview(m, c, true));
 }
-function preview(m, name) {
-  if (m.t === 'img') return '📷 Foto';
-  if (m.t === 'duel') return (m.mine ? 'Você desafiou' : name + ' te desafiou') + ' no ' + Games.name(m.game);
+async function fetchMedia(md, t) {
+  md = md || {};
+  const { data, error } = await sb.storage.from('transit').download(md.path);
+  if (error) throw Object.assign(new Error('mídia'), { retry: !/not.?found|404/i.test(error.message || '') });
+  const k = await crypto.subtle.importKey('raw', ub64(md.k), 'AES-GCM', false, ['decrypt']);
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(md.iv) }, k, await data.arrayBuffer());
+  const okType = t === 'img' ? /^image\/(jpeg|png|webp)$/ : /^audio\/(webm|mp4|ogg|mpeg|aac)(;[\w=.,\s-]*)?$/;
+  const type = okType.test(md.mime || '') ? md.mime : (t === 'img' ? 'image/jpeg' : 'audio/webm');
+  const blobId = crypto.randomUUID();
+  await put('blobs', new Blob([raw], { type }), blobId);
+  return { blob: blobId, w: md.w | 0, h: md.h | 0, dur: +md.dur || 0 };
+}
+async function addSys(c, text, ts, t = 'sys') {
+  const m = { id: crypto.randomUUID(), chat: c.id, from: '', mine: false, ts: +ts || Date.now(), t, text };
+  await put('msgs', m);
+  c.last = Math.max(c.last || 0, m.ts); c.preview = text; await put('contacts', c);
+  renderList(); if (CUR === c.id) renderMsgs();
+}
+function preview(m, c, bare) {
+  if (m.deleted) return 'Mensagem apagada';
+  const who = !bare && m.mine ? 'Você: ' : '';
+  if (m.t === 'img') return who + '📷 Foto';
+  if (m.t === 'audio') return who + '🎤 Áudio';
+  if (m.t === 'sys' || m.t === 'calllog' || m.t === 'gsys') return m.text;
+  if (m.t === 'duel') return (m.mine ? 'Você desafiou' : (m.fromName || c.name) + ' desafiou') + ' no ' + Games.name(m.game);
   if (m.t === 'duelres') return 'Resultado do desafio · ' + Games.name(m.game);
-  return (m.mine ? 'Você: ' : '') + m.text.slice(0, 80);
+  return who + m.text.slice(0, 80);
 }
 function notify(title, body) {
   try {
@@ -250,59 +299,97 @@ function notify(title, body) {
 }
 
 /* ---------- enviar ---------- */
-async function sendBody(peer, body) {
-  const ts = Date.now();
-  const full = { ...body, from: ME.uid, name: ME.username, peer: peer.id, peerName: peer.name, ts: body.ts || ts };
-  const theirs = (await devicesOf(peer.name, true)).filter(d => d.user_id === peer.id);
-  if (!theirs.length) throw new Error(peer.name + ' não tem nenhum aparelho conectado.');
-  const mine = (await devicesOf(ME.username)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev);
+async function recipients(chat, opts = {}) {
+  let out = [];
+  if (chat.group) {
+    for (const mb of chat.members || []) {
+      if (mb.id === ME.uid) continue;
+      try { out.push(...(await devicesOf(mb.name, true)).filter(d => d.user_id === mb.id)); } catch {}
+    }
+    if (!out.length && opts.own !== false && (chat.members || []).length > 1) throw new Error('Ninguém do grupo tem aparelho conectado.');
+  } else {
+    out = (await devicesOf(chat.name, true)).filter(d => d.user_id === chat.id);
+    if (!out.length) throw new Error(chat.name + ' não tem nenhum aparelho conectado.');
+  }
+  if (opts.own !== false) out.push(...(await devicesOf(ME.username)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev));
+  return out;
+}
+function stampBody(chat, body) {
+  const full = { ...body, from: ME.uid, name: ME.username, ts: body.ts || Date.now() };
+  if (chat.group) full.group = { id: chat.id, name: chat.name, members: chat.members, ts: chat.gts, owner: chat.owner };
+  else { full.peer = chat.id; full.peerName = chat.name; }
+  return full;
+}
+async function deliver(targets, full, mediaId) {
   const rows = [];
-  for (const d of [...theirs, ...mine]) {
+  for (const d of targets) {
     const b = JSON.stringify({ ...full, to: d.device_id });
     const inner = JSON.stringify({ b, s: await signStr(b), d: K.dev });
-    rows.push({ recipient_device: d.device_id, payload: await seal(d.public_key, te.encode(inner)), media_id: body.media ? body.media.id : null });
+    rows.push({ recipient_device: d.device_id, payload: await seal(d.public_key, te.encode(inner)), media_id: mediaId || null });
   }
+  if (!rows.length) return;
   const { error } = await sb.from('envelopes').insert(rows);
   if (error) throw new Error('Não foi possível enviar. Verifique a internet.');
 }
-async function sendLocal(peer, body, localExtra) {
+async function sendBody(chat, body, opts = {}) {
+  await deliver(await recipients(chat, opts), stampBody(chat, body), body.media ? body.media.id : null);
+  if (!chat.group) maybeSendProfile(chat);
+}
+async function maybeSendProfile(chat) {
+  try {
+    const av = await get('kv', 'avatar'); const c = await get('contacts', chat.id);
+    if (!av || !c || c.avSent === av.v) return;
+    c.avSent = av.v; await put('contacts', c);
+    await deliver(await recipients(c, { own: false }), stampBody(c, { id: crypto.randomUUID(), t: 'profile', avatar: av.data }));
+  } catch {}
+}
+async function sendLocal(chat, body, extra) {
+  if (chat.blocked) { toast('Desbloqueie para enviar.'); return; }
+  if (chat.left) { toast('Você saiu deste grupo.'); return; }
   body.id = body.id || crypto.randomUUID(); body.ts = Date.now();
-  const m = { id: body.id, chat: peer.id, from: ME.uid, mine: true, ts: body.ts, t: body.t, text: body.text || '', game: body.game, seed: body.seed, score: body.score, ref: body.ref, status: 'sending', ...(localExtra || {}) };
+  const m = { id: body.id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts: body.ts, t: body.t, text: body.text || '', game: body.game, seed: body.seed, score: body.score, ref: body.ref, reply: body.reply || null, status: 'sending', ...(extra || {}) };
   await put('msgs', m);
-  const c = (await get('contacts', peer.id)) || peer; c.last = m.ts; c.preview = preview(m, c.name); await put('contacts', c);
-  if (CUR === peer.id) renderMsgs(); renderList();
-  try { await sendBody(peer, body); m.status = 'sent'; delete m.out; }
+  const c = (await get('contacts', chat.id)) || chat; c.last = m.ts; c.preview = preview(m, c); await put('contacts', c);
+  if (CUR === chat.id) renderMsgs(); renderList();
+  try { await sendBody(c, body); m.status = 'sent'; delete m.out; }
   catch (e) { m.status = 'failed'; m.out = body; toast(e.message); }
-  await put('msgs', m); if (CUR === peer.id) renderMsgs();
+  await put('msgs', m); if (CUR === chat.id) renderMsgs();
 }
-async function shrink(file) {
+async function shrink(file, max = 1600, square) {
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
-  const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(bmp, 0, 0, w, h);
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
-  return { blob, w, h };
+  let sx = 0, sy = 0, sw = bmp.width, sh = bmp.height;
+  if (square) { const s = Math.min(sw, sh); sx = (sw - s) / 2; sy = (sh - s) / 2; sw = sh = s; }
+  const s = Math.min(1, max / Math.max(sw, sh)), w = Math.round(sw * s), h = Math.round(sh * s);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', square ? 0.75 : 0.82));
+  return { blob, w, h, canvas: c };
 }
-async function sendImage(peer, file) {
-  let img; try { img = await shrink(file); } catch { toast('Não consegui abrir essa imagem.'); return; }
-  const blobId = crypto.randomUUID(); await put('blobs', img.blob, blobId);
-  const id = crypto.randomUUID(), ts = Date.now();
-  const m = { id, chat: peer.id, from: ME.uid, mine: true, ts, t: 'img', text: '', media: { blob: blobId, w: img.w, h: img.h }, status: 'sending' };
-  await put('msgs', m); if (CUR === peer.id) renderMsgs();
+async function sendMedia(chat, blob, t, meta) {
+  if (chat.blocked) { toast('Desbloqueie para enviar.'); return; }
+  if (chat.left) { toast('Você saiu deste grupo.'); return; }
+  const blobId = crypto.randomUUID(); await put('blobs', blob, blobId);
+  const id = crypto.randomUUID(), ts = Date.now(), reply = takeReply();
+  const m = { id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts, t, text: '', media: { blob: blobId, ...meta }, reply, status: 'sending' };
+  await put('msgs', m); if (CUR === chat.id) renderMsgs();
   try {
     const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
     const k = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
-    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, await img.blob.arrayBuffer());
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, await blob.arrayBuffer());
     const { data: md, error: e1 } = await sb.from('media').insert({ size_bytes: ct.byteLength }).select('id').single();
     if (e1) throw e1;
     const path = ME.uid + '/' + md.id;
     const { error: e2 } = await sb.storage.from('transit').upload(path, new Blob([ct]), { contentType: 'application/octet-stream' });
     if (e2) throw e2;
-    await sendBody(peer, { id, ts, t: 'img', media: { id: md.id, path, k: b64(key), iv: b64(iv), mime: 'image/jpeg', w: img.w, h: img.h } });
+    await sendBody(chat, { id, ts, t, reply, media: { id: md.id, path, k: b64(key), iv: b64(iv), mime: blob.type, ...meta } });
     m.status = 'sent';
-  } catch (e) { m.status = 'failed'; toast('A foto não foi enviada. Tente de novo.'); }
+  } catch (e) { m.status = 'failed'; toast(t === 'img' ? 'A foto não foi enviada. Tente de novo.' : 'O áudio não foi enviado. Tente de novo.'); }
   await put('msgs', m);
-  const c = (await get('contacts', peer.id)) || peer; c.last = ts; c.preview = '📷 Foto'; await put('contacts', c);
-  if (CUR === peer.id) renderMsgs(); renderList();
+  const c = (await get('contacts', chat.id)) || chat; c.last = ts; c.preview = preview(m, c); await put('contacts', c);
+  if (CUR === chat.id) renderMsgs(); renderList();
+}
+async function sendImage(chat, file) {
+  let img; try { img = await shrink(file); } catch { toast('Não consegui abrir essa imagem.'); return; }
+  return sendMedia(chat, img.blob, 'img', { w: img.w, h: img.h });
 }
 
 /* ---------- telas ---------- */
@@ -310,6 +397,9 @@ const COLORS = ['#2fbf71', '#5b3fd1', '#e0662b', '#1f8fd6', '#c2387a', '#7a5a2e'
 const color = id => COLORS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 const initial = n => (String(n || '?').trim()[0] || '?').toUpperCase();
 const hhmm = ts => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const GROUP_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2c2.6.2 4.4 1.8 5 4.8"/></svg>';
+const avInner = c => c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : c.group ? GROUP_SVG : esc(initial(c.name));
 function dayLabel(ts) {
   const d = new Date(ts), t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1);
   if (d.toDateString() === t.toDateString()) return 'Hoje';
@@ -322,19 +412,30 @@ async function renderList() {
   if (!DB) return;
   const cs = (await all('contacts')).sort((a, b) => (b.last || 0) - (a.last || 0));
   const el = $('#chats');
-  if (!cs.length) { el.innerHTML = '<div class="empty">Nenhuma conversa ainda.<br>Toque em <b>+</b> e digite o nome de usuário da pessoa.</div>'; return; }
-  el.innerHTML = cs.map(c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${esc(initial(c.name))}</div><div class="t"><b>${esc(c.name)}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`).join('');
+  if (!cs.length) { el.innerHTML = '<div class="empty">Nenhuma conversa ainda.<br>Toque em <b>+</b> e digite o nome de usuário da pessoa, ou crie um grupo.</div>'; return; }
+  el.innerHTML = cs.map(c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`).join('');
   const total = cs.reduce((a, c) => a + (c.unread || 0), 0);
   document.title = total ? `(${total}) Bag3r` : 'Bag3r';
 }
 $('#chats').addEventListener('click', e => { const b = e.target.closest('.ci'); if (b) openChat(b.dataset.id); });
 
+function headerFor(c) {
+  $('#cName').textContent = c.name; $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
+  $('#chatv .who small').textContent = c.group ? `${(c.members || []).length} participantes` : 'criptografado de ponta a ponta';
+  $('#bVoice').hidden = $('#bVideo').hidden = !!c.group;
+  const bb = $('#blockbar');
+  if (c.blocked || c.left) {
+    bb.hidden = false; $('#fSend').hidden = true; $('#recbar').hidden = true;
+    bb.innerHTML = c.blocked ? `Você bloqueou ${esc(c.name)}. <button class="btn sec" id="unblk">Desbloquear</button>` : 'Você saiu deste grupo.';
+    const u = bb.querySelector('#unblk'); if (u) u.onclick = () => setBlocked(c.id, false);
+  } else { bb.hidden = true; if (!REC) $('#fSend').hidden = false; }
+}
 async function openChat(id) {
   const c = await get('contacts', id); if (!c) return;
   CUR = id; c.unread = 0; await put('contacts', c);
   $('#noconv').hidden = true; $('#chatv').hidden = false; $('#main').classList.add('inchat');
-  $('#cName').textContent = c.name; $('#cAv').textContent = initial(c.name); $('#cAv').style.background = color(c.id);
-  await renderMsgs(); renderList(); $('#txt').focus();
+  takeReply(); headerFor(c);
+  await renderMsgs(); renderList(); if (window.innerWidth > 700) $('#txt').focus();
 }
 $('#back').onclick = () => { CUR = null; $('#main').classList.remove('inchat'); $('#chatv').hidden = true; $('#noconv').hidden = false; renderList(); };
 
@@ -357,7 +458,8 @@ async function renderMsgs() {
 }
 function stamp(m) { const s = document.createElement('small'); s.textContent = hhmm(m.ts) + (m.mine ? { sending: ' · enviando', sent: ' ✓', failed: ' · não enviada, toque para tentar de novo' }[m.status] || '' : ''); return s; }
 async function msgEl(m, c, byId, answered) {
-  const el = document.createElement('div');
+  const el = document.createElement('div'); el.dataset.id = m.id;
+  if (m.t === 'sys' || m.t === 'gsys' || m.t === 'calllog') { el.className = 'sys'; el.textContent = m.text + (m.t === 'calllog' ? ' · ' + hhmm(m.ts) : ''); return el; }
   if (m.t === 'duelres') {
     const duel = byId.get(m.ref); const other = duel ? duel.score : null;
     const me = m.mine ? m.score : other, them = m.mine ? other : m.score;
@@ -367,42 +469,124 @@ async function msgEl(m, c, byId, answered) {
     return el;
   }
   el.className = 'm ' + (m.mine ? 'me' : 'them');
+  if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = m.fromName || '?'; el.appendChild(w); }
+  if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m)); bindMenu(el, m, c); return el; }
+  if (m.reply) {
+    const q = document.createElement('div'); q.className = 'q';
+    q.innerHTML = `<b>${esc(m.reply.name === ME.username ? 'Você' : m.reply.name)}</b>${esc(m.reply.text)}`;
+    q.onclick = e => { e.stopPropagation(); jumpTo(m.reply.id); }; el.appendChild(q);
+  }
   if (m.t === 'duel') {
     el.classList.add('duel');
     const done = answered.has(m.id);
-    el.innerHTML = `<div class="dh">${Games.icon(m.game)}<div><b>Desafio · ${esc(Games.name(m.game))}</b><p>${m.mine ? `Você fez ${m.score} pontos e desafiou ${esc(c.name)}.` : `${esc(c.name)} fez ${m.score} pontos. Mesma partida pra você. Consegue bater?`}</p></div></div>` +
-      (m.mine ? '' : `<button class="acc"${done ? ' disabled' : ''}>${done ? 'Desafio jogado' : 'Aceitar desafio'}</button>`);
+    el.insertAdjacentHTML('beforeend', `<div class="dh">${Games.icon(m.game)}<div><b>Desafio · ${esc(Games.name(m.game))}</b><p>${m.mine ? `Você fez ${m.score} pontos e desafiou ${esc(c.name)}.` : `${esc(c.name)} fez ${m.score} pontos. Mesma partida pra você. Consegue bater?`}</p></div></div>` +
+      (m.mine ? '' : `<button class="acc"${done ? ' disabled' : ''}>${done ? 'Desafio jogado' : 'Aceitar desafio'}</button>`));
     const b = el.querySelector('.acc');
     if (b && !done) b.onclick = () => Games.accept({ game: m.game, seed: m.seed, target: m.score, ref: m.id }, gameCtx(c));
   } else if (m.t === 'img') {
     const img = document.createElement('img'); img.alt = 'Foto'; img.loading = 'lazy';
     if (m.media) { img.src = await blobUrl(m.media.blob); if (m.media.w) { img.width = m.media.w; img.height = m.media.h; img.style.height = 'auto'; } }
     img.onclick = () => zoom(img.src); el.appendChild(img);
+  } else if (m.t === 'audio') {
+    const a = document.createElement('audio'); a.controls = true; a.preload = 'metadata';
+    if (m.media) a.src = await blobUrl(m.media.blob);
+    el.appendChild(a);
+    if (m.media && m.media.dur) { const d = document.createElement('span'); d.className = 'small'; d.textContent = '🎤 ' + fmt(m.media.dur); el.appendChild(d); }
   } else {
     el.appendChild(document.createTextNode(m.text));
   }
   el.appendChild(stamp(m));
   if (m.mine && m.status === 'failed' && m.out) { el.style.cursor = 'pointer'; el.onclick = () => retry(m, c); }
+  bindMenu(el, m, c);
   return el;
 }
+function jumpTo(id) { const t = $('#msgs').querySelector(`[data-id="${CSS.escape(id)}"]`); if (!t) { toast('Essa mensagem não está mais aqui.'); return; } t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1400); }
 async function retry(m, c) { m.status = 'sending'; await put('msgs', m); renderMsgs(); try { await sendBody(c, m.out); m.status = 'sent'; delete m.out; } catch (e) { m.status = 'failed'; toast(e.message); } await put('msgs', m); renderMsgs(); }
 function zoom(src) { const z = document.createElement('div'); z.id = 'zoom'; z.innerHTML = `<img src="${esc(src)}" alt="">`; z.onclick = () => z.remove(); document.body.appendChild(z); }
+
+/* menu da mensagem: segurar (celular) ou botão direito (PC) */
+let LP = null;
+function bindMenu(el, m, c) {
+  el.addEventListener('contextmenu', e => { e.preventDefault(); msgMenu(m, c); });
+  el.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') return; clearTimeout(LP); LP = setTimeout(() => { LP = null; msgMenu(m, c); }, 550); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, () => clearTimeout(LP));
+}
+$('#msgs').addEventListener('scroll', () => clearTimeout(LP), { passive: true });
+function msgMenu(m, c) {
+  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio'].includes(m.t);
+  const d = dialog(`<div class="menu1">
+    ${!m.deleted && !c.blocked && !c.left ? '<button data-a="rep">Responder</button>' : ''}
+    ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
+    <button data-a="me" class="perigo">Apagar para mim</button>
+    ${canAll ? '<button data-a="all" class="perigo">Apagar para todos</button>' : ''}
+    <button data-x>Cancelar</button></div>`);
+  d.onclick = async e => {
+    const a = e.target.dataset.a; if (!a && !e.target.closest('[data-x]') && e.target !== d) return; d.remove(); if (!a) return;
+    if (a === 'rep') setReply(m, c);
+    if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
+    if (a === 'me') { await delKey('msgs', m.id); renderMsgs(); }
+    if (a === 'all') {
+      try { await sendBody(c, { id: crypto.randomUUID(), t: 'del', ref: m.id }); Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); renderMsgs(); }
+      catch (er) { toast(er.message); }
+    }
+  };
+}
+
+/* responder */
+let REPLY = null;
+function setReply(m, c) {
+  REPLY = { id: m.id, name: m.mine ? ME.username : (m.fromName || c.name), text: preview(m, c, true).slice(0, 120) };
+  $('#rbName').textContent = REPLY.name === ME.username ? 'Você' : REPLY.name; $('#rbText').textContent = REPLY.text;
+  $('#replybar').hidden = false; $('#txt').focus();
+}
+function takeReply() { const r = REPLY; REPLY = null; $('#replybar').hidden = true; return r; }
+$('#rbX').onclick = () => takeReply();
 
 /* compor */
 const txt = $('#txt');
 txt.addEventListener('input', () => { txt.style.height = 'auto'; txt.style.height = Math.min(140, txt.scrollHeight) + 'px'; });
-txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#fSend').requestSubmit(); } });
+txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); $('#fSend').requestSubmit(); } });
 $('#fSend').addEventListener('submit', async e => {
   e.preventDefault(); const v = txt.value.trim(); if (!v || !CUR) return;
   txt.value = ''; txt.style.height = 'auto';
-  const c = await get('contacts', CUR); sendLocal(c, { t: 'msg', text: v.slice(0, 8000) });
+  const c = await get('contacts', CUR); sendLocal(c, { t: 'msg', text: v.slice(0, 8000), reply: takeReply() });
 });
 $('#bPic').onclick = () => $('#fPic').click();
 $('#fPic').onchange = async e => { const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendImage(c, f); e.target.value = ''; };
 txt.addEventListener('paste', async e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && CUR) { e.preventDefault(); sendImage(await get('contacts', CUR), f); } });
 
+/* áudio */
+let REC = null;
+$('#bMic').onclick = async () => {
+  if (!CUR || REC) return;
+  if (!window.MediaRecorder || !navigator.mediaDevices) { toast('Este aparelho não grava áudio pelo navegador.'); return; }
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { toast('Permita o uso do microfone para gravar áudio.'); return; }
+  const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined);
+  const r = { rec, stream, parts: [], t0: Date.now(), chat: CUR, send: false };
+  REC = r;
+  rec.ondataavailable = e => { if (e.data && e.data.size) r.parts.push(e.data); };
+  rec.onstop = async () => {
+    clearInterval(r.tick); stream.getTracks().forEach(t => t.stop());
+    REC = null; $('#recbar').hidden = true;
+    const c = await get('contacts', r.chat); if (c && CUR === c.id) headerFor(c); else $('#fSend').hidden = false;
+    if (!r.send) return;
+    const dur = (Date.now() - r.t0) / 1000;
+    if (dur < 0.8 || !r.parts.length) { toast('Áudio muito curto.'); return; }
+    const blob = new Blob(r.parts, { type: (rec.mimeType || mime || 'audio/webm').split(';')[0] });
+    if (c) sendMedia(c, blob, 'audio', { dur: Math.round(dur) });
+  };
+  rec.start(250);
+  $('#recbar').hidden = false; $('#fSend').hidden = true; $('#recT').textContent = '0:00';
+  r.tick = setInterval(() => { const s = (Date.now() - r.t0) / 1000; $('#recT').textContent = fmt(s); if (s >= 300) { r.send = true; rec.stop(); } }, 250);
+};
+$('#recX').onclick = () => { if (REC) { REC.send = false; REC.rec.stop(); } };
+$('#recOk').onclick = () => { if (REC) { REC.send = true; REC.rec.stop(); } };
+
 /* jogos */
 function gameCtx(c) {
+  if (c.group) return { peer: c.name };
   return {
     peer: c.name,
     sendDuel: (game, score, seed) => sendLocal(c, { t: 'duel', game, seed, score }),
@@ -411,36 +595,286 @@ function gameCtx(c) {
 }
 $('#bGames').onclick = async () => { const c = await get('contacts', CUR); if (c) Games.open(gameCtx(c)); };
 
+/* ---------- chamadas de voz e vídeo ---------- */
+const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+let CALL = null, RING = null;
+$('#vRemote').muted = true;
+function startRing(incoming) {
+  stopRing();
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const beep = () => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = incoming ? 880 : 440; g.gain.value = 0.08; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + (incoming ? 0.4 : 1)); };
+    beep(); RING = { ac, t: setInterval(beep, incoming ? 1200 : 3000) };
+    if (incoming && navigator.vibrate) navigator.vibrate([400, 300, 400, 300, 400]);
+  } catch {}
+}
+function stopRing() { if (RING) { clearInterval(RING.t); RING.ac.close().catch(() => {}); RING = null; } try { navigator.vibrate && navigator.vibrate(0); } catch {} }
+function showCall(c, state, incoming) {
+  $('#call').hidden = false; $('#callName').textContent = c.name;
+  $('#callAv').innerHTML = avInner(c); $('#callAv').style.background = color(c.id);
+  $('#callState').textContent = state; $('#cIn').hidden = !incoming; $('#cOn').hidden = incoming;
+  $('#cCam').hidden = !(CALL && CALL.video); $('#cMute').classList.remove('off'); $('#cCam').classList.remove('off');
+}
+const setCallState = s => { $('#callState').textContent = s; };
+function iceDone(pc) {
+  return new Promise(r => {
+    if (pc.iceGatheringState === 'complete') return r();
+    const t = setTimeout(r, 2500);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); r(); } });
+  });
+}
+function makePC() {
+  const pc = new RTCPeerConnection({ iceServers: ICE });
+  pc.ontrack = e => {
+    const s = e.streams[0];
+    if (e.track.kind === 'video') { const v = $('#vRemote'); v.srcObject = s; v.classList.add('on'); $('.cinfo').style.visibility = 'hidden'; }
+    else { $('#aRemote').srcObject = s; $('#aRemote').play().catch(() => {}); }
+  };
+  pc.onconnectionstatechange = () => {
+    if (!CALL || CALL.pc !== pc) return;
+    const s = pc.connectionState;
+    if (s === 'connected' && !CALL.t0) { const C = CALL; C.t0 = Date.now(); stopRing(); setCallState('0:00'); C.tick = setInterval(() => setCallState(fmt((Date.now() - C.t0) / 1000)), 1000); }
+    if (s === 'failed') endCall('Não foi possível conectar. A rede pode estar bloqueando a chamada.', true);
+  };
+  return pc;
+}
+const getMedia = video => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { facingMode: 'user', width: { ideal: 640 } } : false });
+function showLocal(stream, video) { const v = $('#vLocal'); v.srcObject = stream; v.classList.toggle('on', !!video); }
+async function sendSignal(c, body, own) {
+  const full = stampBody(c, { id: crypto.randomUUID(), ...body });
+  const targets = own ? (await devicesOf(ME.username, true)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev) : await recipients(c, { own: false });
+  await deliver(targets, full);
+}
+async function addCallLog(c, text) { const cc = (await get('contacts', c.id)) || c; await addSys(cc, text, Date.now(), 'calllog'); }
+function logCall(C, text) { if (!C || C.logged) return; C.logged = true; addCallLog(C.chat, text); }
+const durText = C => `${C.video ? 'Videochamada' : 'Ligação'} · ${fmt((Date.now() - C.t0) / 1000)}`;
+function cleanupCall() {
+  const C = CALL; CALL = null; stopRing();
+  if (C) { clearTimeout(C.timeout); clearInterval(C.tick); try { C.pc && C.pc.close(); } catch {} if (C.local) C.local.getTracks().forEach(t => t.stop()); }
+  for (const v of ['#vRemote', '#vLocal']) { $(v).srcObject = null; $(v).classList.remove('on'); }
+  $('#aRemote').srcObject = null; $('.cinfo').style.visibility = ''; $('#call').hidden = true;
+}
+function endCall(msg, tell, why) {
+  const C = CALL; if (!C) return;
+  if (tell) sendSignal(C.chat, { t: 'callend', cid: C.id, why: why || 'fim' }).catch(() => {});
+  if (C.t0) logCall(C, durText(C));
+  else if (C.role === 'out') logCall(C, msg === 'Sem resposta' ? 'Ligação não atendida' : 'Ligação cancelada');
+  else if (why === 'recusou') logCall(C, 'Chamada recusada');
+  cleanupCall(); if (msg) toast(msg);
+}
+async function startCall(video) {
+  const c = await get('contacts', CUR); if (!c || c.group) return;
+  if (CALL) { toast('Já existe uma chamada em andamento.'); return; }
+  if (c.blocked) { toast('Desbloqueie para ligar.'); return; }
+  if (!navigator.mediaDevices || !window.RTCPeerConnection) { toast('Este aparelho não faz chamadas pelo navegador.'); return; }
+  let local; try { local = await getMedia(video); } catch { toast(video ? 'Permita câmera e microfone para a videochamada.' : 'Permita o microfone para ligar.'); return; }
+  const pc = makePC(); local.getTracks().forEach(t => pc.addTrack(t, local));
+  const C = CALL = { id: crypto.randomUUID(), chat: c, pc, local, video: !!video, role: 'out' };
+  showCall(c, 'Chamando…', false); showLocal(local, video);
+  try {
+    await pc.setLocalDescription(await pc.createOffer()); await iceDone(pc);
+    if (CALL !== C) return;
+    await sendSignal(c, { t: 'call', cid: C.id, video: !!video, sdp: pc.localDescription.sdp });
+    if (CALL !== C) return;
+    setCallState('Tocando…'); startRing(false);
+    C.timeout = setTimeout(() => { if (CALL === C && !C.t0 && !C.answered) endCall('Sem resposta', true); }, 45000);
+  } catch (e) { endCall(e.message || 'Não foi possível ligar.', false); }
+}
+async function onCallSignal(b, mine) {
+  if (mine) { if (b.t === 'callend' && CALL && CALL.id === b.cid && CALL.role === 'in' && !CALL.accepted) cleanupCall(); return; }
+  if (Date.now() - (+b.ts || 0) > 60000) return;
+  const c = (await get('contacts', b.from)) || { id: b.from, name: String(b.name || '').slice(0, 20), unread: 0 };
+  if (b.t === 'call') {
+    if (typeof b.sdp !== 'string' || typeof b.cid !== 'string') return;
+    if (CALL) { sendSignal(c, { t: 'callend', cid: b.cid, why: 'ocupado' }).catch(() => {}); await addCallLog(c, 'Chamada perdida (você estava em outra ligação)'); return; }
+    if (!(await get('contacts', c.id))) await put('contacts', c);
+    const C = CALL = { id: b.cid, chat: c, role: 'in', video: !!b.video, offer: b.sdp };
+    showCall(c, b.video ? 'Videochamada recebida' : 'Ligação recebida', true); startRing(true);
+    notify(c.name, b.video ? '📹 Videochamada' : '📞 Ligação');
+    C.timeout = setTimeout(() => { if (CALL === C && !C.accepted) { logCall(C, 'Chamada perdida'); cleanupCall(); } }, 45000);
+  } else if (b.t === 'callans') {
+    const C = CALL; if (!C || C.id !== b.cid || C.role !== 'out' || C.answered) return;
+    C.answered = true; clearTimeout(C.timeout); stopRing(); setCallState('Conectando…');
+    try { await C.pc.setRemoteDescription({ type: 'answer', sdp: b.sdp }); } catch { endCall('Falha ao conectar.', true); }
+  } else if (b.t === 'callend') {
+    const C = CALL; if (!C || C.id !== b.cid) return;
+    const why = { ocupado: 'Ocupado', recusou: 'Chamada recusada' }[b.why] || 'Chamada encerrada';
+    if (C.t0) logCall(C, durText(C));
+    else if (C.role === 'in') logCall(C, 'Chamada perdida');
+    else logCall(C, b.why === 'ocupado' ? 'Ligação: ocupado' : b.why === 'recusou' ? 'Ligação recusada' : 'Ligação não atendida');
+    cleanupCall(); toast(why);
+  }
+}
+$('#bVoice').onclick = () => startCall(false);
+$('#bVideo').onclick = () => startCall(true);
+$('#cAccept').onclick = async () => {
+  const C = CALL; if (!C || C.role !== 'in' || C.accepted) return;
+  C.accepted = true; stopRing(); clearTimeout(C.timeout);
+  let local;
+  try { local = await getMedia(C.video); }
+  catch { try { local = await getMedia(false); C.video = false; } catch { toast('Permita o microfone para atender.'); endCall(null, true); return; } }
+  if (CALL !== C) { local.getTracks().forEach(t => t.stop()); return; }
+  const pc = makePC(); C.pc = pc; C.local = local; local.getTracks().forEach(t => pc.addTrack(t, local)); showLocal(local, C.video);
+  $('#cIn').hidden = true; $('#cOn').hidden = false; $('#cCam').hidden = !C.video; setCallState('Conectando…');
+  try {
+    await pc.setRemoteDescription({ type: 'offer', sdp: C.offer });
+    await pc.setLocalDescription(await pc.createAnswer()); await iceDone(pc);
+    await sendSignal(C.chat, { t: 'callans', cid: C.id, sdp: pc.localDescription.sdp });
+    sendSignal(C.chat, { t: 'callend', cid: C.id, why: 'atendida' }, true).catch(() => {});
+  } catch { endCall('Falha ao atender.', true); }
+};
+$('#cDecline').onclick = () => endCall(null, true, 'recusou');
+$('#cEnd').onclick = () => endCall(null, true);
+$('#cMute').onclick = () => { if (!CALL || !CALL.local) return; const on = CALL.local.getAudioTracks().some(t => t.enabled); CALL.local.getAudioTracks().forEach(t => t.enabled = !on); $('#cMute').classList.toggle('off', on); };
+$('#cCam').onclick = () => { if (!CALL || !CALL.local) return; const on = CALL.local.getVideoTracks().some(t => t.enabled); CALL.local.getVideoTracks().forEach(t => t.enabled = !on); $('#cCam').classList.toggle('off', on); };
+
 /* ---------- diálogos ---------- */
 function dialog(html) {
   const d = document.createElement('div'); d.className = 'dlg'; d.innerHTML = `<div class="card" role="dialog" aria-modal="true">${html}</div>`;
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-x]')) d.remove(); });
-  document.body.appendChild(d); const f = d.querySelector('input,textarea'); if (f) f.focus(); return d;
+  document.body.appendChild(d); const f = d.querySelector('input:not([type=checkbox]),textarea'); if (f && window.innerWidth > 700) f.focus(); return d;
+}
+async function contactByName(u) {
+  const rows = await devicesOf(u, true);
+  if (!rows.length) return null;
+  const id = rows[0].user_id;
+  const c = (await get('contacts', id)) || { id, name: u, unread: 0, last: Date.now(), preview: '' };
+  await put('contacts', c); return c;
 }
 $('#bNew').onclick = () => {
-  const d = dialog(`<h3>Nova conversa</h3><form><label class="field"><span>Nome de usuário da pessoa</span><input class="inp" name="u" required autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Abrir conversa</button></div></form>`);
-  d.querySelector('form').onsubmit = async e => {
-    e.preventDefault(); const u = e.target.u.value.trim(), er = d.querySelector('.erro');
-    if (u.toLowerCase() === ME.username.toLowerCase()) { er.textContent = 'Esse é você.'; return; }
+  const d = dialog(`<div class="tabs"><button data-t="p" aria-selected="true">Conversa</button><button data-t="g" aria-selected="false">Novo grupo</button></div>
+  <form id="fP"><label class="field"><span>Nome de usuário da pessoa</span><input class="inp" name="u" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Abrir conversa</button></div></form>
+  <form id="fG" hidden><label class="field"><span>Nome do grupo</span><input class="inp" name="n" maxlength="40"></label><span class="small">Participantes</span><div class="mlist" id="gl"></div>
+  <label class="field"><span>Adicionar mais alguém pelo nome de usuário (separe por vírgula)</span><input class="inp" name="x" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Criar grupo</button></div></form>`);
+  d.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const g = b.dataset.t === 'g'; d.querySelector('#fP').hidden = g; d.querySelector('#fG').hidden = !g; d.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-selected', x === b)); });
+  all('contacts').then(cs => { const pp = cs.filter(c => !c.group && !c.blocked); d.querySelector('#gl').innerHTML = pp.length ? pp.map(c => `<label><input type="checkbox" value="${esc(c.id)}"> ${esc(c.name)}</label>`).join('') : '<span class="small">Você ainda não tem conversas. Digite os nomes abaixo.</span>'; });
+  d.querySelector('#fP').onsubmit = async e => {
+    e.preventDefault(); const u = e.target.u.value.trim(), er = e.target.querySelector('.erro');
+    if (!u) return; if (u.toLowerCase() === ME.username.toLowerCase()) { er.textContent = 'Esse é você.'; return; }
+    try { const c = await contactByName(u); if (!c) { er.textContent = 'Não encontrei ninguém com esse nome.'; return; } d.remove(); await renderList(); openChat(c.id); }
+    catch { er.textContent = 'Sem conexão com o servidor.'; }
+  };
+  d.querySelector('#fG').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, er = f.querySelector('.erro'), name = f.n.value.trim();
+    if (!name) { er.textContent = 'Dê um nome ao grupo.'; return; }
+    const members = [{ id: ME.uid, name: ME.username }];
+    for (const cb of f.querySelectorAll('input[type=checkbox]:checked')) { const c = await get('contacts', cb.value); if (c) members.push({ id: c.id, name: c.name }); }
     try {
-      const rows = await devicesOf(u, true);
-      if (!rows.length) { er.textContent = 'Não encontrei ninguém com esse nome.'; return; }
-      const id = rows[0].user_id; const c = (await get('contacts', id)) || { id, name: u, unread: 0, last: Date.now(), preview: '' };
-      await put('contacts', c); d.remove(); await renderList(); openChat(id);
-    } catch { er.textContent = 'Sem conexão com o servidor.'; }
+      for (const u of f.x.value.split(',').map(s => s.trim()).filter(Boolean)) {
+        const c = await contactByName(u); if (!c) { er.textContent = `Não encontrei "${u}".`; return; }
+        if (!members.some(m => m.id === c.id)) members.push({ id: c.id, name: c.name });
+      }
+    } catch { er.textContent = 'Sem conexão com o servidor.'; return; }
+    if (members.length < 2) { er.textContent = 'Escolha pelo menos uma pessoa.'; return; }
+    const g = { id: crypto.randomUUID(), group: true, name, members, gts: Date.now(), owner: ME.uid, unread: 0, last: Date.now(), preview: '' };
+    await put('contacts', g); d.remove(); await renderList(); await openChat(g.id);
+    sendLocal(g, { t: 'gsys', text: `${ME.username} criou o grupo "${name}"` });
   };
 };
 
-$('#bCfg').onclick = () => {
-  const d = dialog(`<h3>Ajustes</h3><p class="small">Conectado como <b>${esc(ME.username)}</b>${ME.admin ? ' · administrador' : ''}<br>Bag3r ${VERSAO}</p>
-  <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
-  ${ME.admin ? '<button class="btn roxo" data-a="inv">Convites</button>' : ''}
-  <button class="btn sec" data-a="bk">Fazer backup cifrado</button>
-  <button class="btn sec" data-a="rs">Restaurar backup</button>
-  <button class="btn sec" data-a="out">Sair desta conta</button>
-  <button class="btn" data-x>Fechar</button></div>`);
-  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; d.remove(); ({ inv: invites, bk: backupDialog, rs: restoreDialog, out: logout })[a](); };
+$('#bMenu').onclick = async () => {
+  const c = await get('contacts', CUR); if (!c) return;
+  const d = dialog(`<h3>${esc(c.name)}</h3><div class="menu1">
+    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}` : `<button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(c.name)}</button>`}
+    <button data-a="clr" class="perigo">Apagar conversa</button>
+    ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
+    <button data-x>Fechar</button></div>`);
+  d.onclick = async e => {
+    const a = e.target.dataset.a; if (!a) return; d.remove();
+    if (a === 'blk') setBlocked(c.id, !c.blocked);
+    if (a === 'mem') dialog(`<h3>Participantes</h3><div class="mlist">${(c.members || []).map(m => `<label>${esc(m.id === ME.uid ? 'Você' : m.name)}${m.id === c.owner ? ' <span class="small">(criou o grupo)</span>' : ''}</label>`).join('')}</div><div class="row"><button class="btn" data-x>Fechar</button></div>`);
+    if (a === 'add') addMembers(c);
+    if (a === 'ren') renameGroup(c);
+    if (a === 'clr') confirmDlg('Apagar todas as mensagens desta conversa neste aparelho?', async () => { for (const m of await byChat(c.id)) await delKey('msgs', m.id); c.preview = ''; await put('contacts', c); renderMsgs(); renderList(); });
+    if (a === 'sair') confirmDlg(`Sair do grupo "${c.name}"?`, async () => {
+      try { await sendBody(c, { id: crypto.randomUUID(), t: 'gleave' }); } catch {}
+      c.left = true; c.members = (c.members || []).filter(m => m.id !== ME.uid); await put('contacts', c);
+      await addSys(c, 'Você saiu do grupo'); headerFor(c);
+    });
+  };
 };
+function confirmDlg(q, ok) {
+  const d = dialog(`<p style="margin-top:0">${esc(q)}</p><div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="ok" style="background:var(--err)">Confirmar</button></div>`);
+  d.querySelector('#ok').onclick = () => { d.remove(); ok(); };
+}
+async function setBlocked(id, on) {
+  const c = await get('contacts', id); if (!c) return;
+  c.blocked = on; await put('contacts', c); toast(on ? `${c.name} foi bloqueado.` : `${c.name} foi desbloqueado.`);
+  renderList(); if (CUR === id) headerFor(c);
+}
+async function groupChange(c, text) {
+  c.gts = Date.now(); await put('contacts', c); headerFor(c); renderList();
+  await sendLocal(c, { t: 'gsys', text });
+}
+async function addMembers(c) {
+  const cs = (await all('contacts')).filter(x => !x.group && !x.blocked && !(c.members || []).some(m => m.id === x.id));
+  const d = dialog(`<h3>Adicionar pessoas</h3><form><div class="mlist">${cs.map(x => `<label><input type="checkbox" value="${esc(x.id)}"> ${esc(x.name)}</label>`).join('') || '<span class="small">Nenhum contato fora do grupo.</span>'}</div>
+    <label class="field"><span>Ou digite nomes de usuário (separe por vírgula)</span><input class="inp" name="x" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Adicionar</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro'), add = [];
+    for (const cb of e.target.querySelectorAll('input[type=checkbox]:checked')) { const x = await get('contacts', cb.value); if (x) add.push({ id: x.id, name: x.name }); }
+    try { for (const u of e.target.x.value.split(',').map(s => s.trim()).filter(Boolean)) { const x = await contactByName(u); if (!x) { er.textContent = `Não encontrei "${u}".`; return; } add.push({ id: x.id, name: x.name }); } }
+    catch { er.textContent = 'Sem conexão com o servidor.'; return; }
+    const novos = add.filter((x, i) => !(c.members || []).some(m => m.id === x.id) && add.findIndex(y => y.id === x.id) === i);
+    if (!novos.length) { d.remove(); return; }
+    c.members = [...(c.members || []), ...novos]; d.remove();
+    await groupChange(c, `${ME.username} adicionou ${novos.map(x => x.name).join(', ')}`);
+  };
+}
+function renameGroup(c) {
+  const d = dialog(`<h3>Nome do grupo</h3><form><input class="inp" name="n" maxlength="40" value="${esc(c.name)}"><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => { e.preventDefault(); const n = e.target.n.value.trim(); if (!n || n === c.name) { d.remove(); return; } c.name = n; d.remove(); await groupChange(c, `${ME.username} mudou o nome do grupo para "${n}"`); };
+}
+
+$('#bCfg').onclick = async () => {
+  const av = await get('kv', 'avatar');
+  const d = dialog(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px"><div class="av big" style="background:${color(ME.uid)}">${av ? `<img src="${esc(av.data)}" alt="">` : esc(initial(ME.username))}</div><div><b style="font-size:18px">${esc(ME.username)}</b><p class="small" style="margin:2px 0 0">${ME.admin ? 'Administrador · ' : ''}Bag3r ${VERSAO}</p></div></div>
+  <div class="menu1" style="margin-top:12px">
+  <button data-a="foto">Foto de perfil</button>
+  <button data-a="senha">Trocar minha senha</button>
+  ${ME.admin ? '<button data-a="inv">Convites</button><button data-a="reset">Redefinir a senha de alguém</button>' : ''}
+  <button data-a="bk">Fazer backup cifrado</button>
+  <button data-a="rs">Restaurar backup</button>
+  <button data-a="out" class="perigo">Sair desta conta</button>
+  <button data-x>Fechar</button></div><input type="file" id="avIn" accept="image/*" hidden>`);
+  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout })[a](); };
+  d.querySelector('#avIn').onchange = async e => { const f = e.target.files[0]; d.remove(); if (f) setAvatar(f); };
+};
+async function setAvatar(file) {
+  let img; try { img = await shrink(file, 160, true); } catch { toast('Não consegui abrir essa imagem.'); return; }
+  const data = img.canvas.toDataURL('image/jpeg', 0.75);
+  await put('kv', { v: Date.now(), data }, 'avatar'); toast('Foto atualizada. Enviando para seus contatos…');
+  for (const c of await all('contacts')) if (!c.group && !c.blocked) await maybeSendProfile(c);
+}
+function passDialog() {
+  const d = dialog(`<h3>Trocar minha senha</h3><form><label class="field"><span>Nova senha</span><div class="pw"><input class="inp" name="p" type="password" minlength="8" required autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
+    <label class="field"><span>Repita a nova senha</span><div class="pw"><input class="inp" name="p2" type="password" required autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro');
+    if (e.target.p.value !== e.target.p2.value) { er.textContent = 'As senhas não são iguais.'; return; }
+    const { error } = await sb.auth.updateUser({ password: e.target.p.value });
+    if (error) { er.textContent = 'Não consegui trocar a senha. Tente de novo.'; return; }
+    d.remove(); toast('Senha trocada.');
+  };
+}
+function resetDialog() {
+  const sug = Array.from(crypto.getRandomValues(new Uint8Array(10)), x => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join('');
+  const d = dialog(`<h3>Redefinir a senha de alguém</h3><p class="small">Para quem esqueceu a senha. Passe a senha nova para a pessoa e peça para ela trocar depois em Ajustes.</p>
+   <form><label class="field"><span>Nome de usuário da pessoa</span><input class="inp" name="u" required autocomplete="off"></label>
+   <label class="field"><span>Senha nova</span><input class="inp" name="p" required minlength="8" value="${sug}" autocomplete="off"></label><div class="erro"></div>
+   <div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Redefinir</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro'), u = e.target.u.value.trim(), p = e.target.p.value;
+    try {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch(SB_URL + '/functions/v1/redefinir', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_KEY, Authorization: 'Bearer ' + (data.session && data.session.access_token) }, body: JSON.stringify({ username: u, password: p }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { er.textContent = { nao_encontrado: 'Não encontrei ninguém com esse nome.', senha_curta: ERR.senha_curta, apenas_admin: 'Só o administrador pode fazer isso.' }[j.erro] || 'Não consegui redefinir.'; return; }
+      d.querySelector('.card').innerHTML = `<h3>Senha redefinida</h3><p>A nova senha de <b>${esc(u)}</b> é:</p><div class="codes">${esc(p)}</div><div class="row"><button class="btn sec" id="cp">Copiar</button><button class="btn" data-x>Fechar</button></div>`;
+      d.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(p); toast('Copiado.'); } catch {} };
+    } catch { er.textContent = 'Sem conexão com o servidor.'; }
+  };
+}
 async function logout() { try { if (CH) await sb.removeChannel(CH); await sb.auth.signOut(); } catch {} location.reload(); }
 
 /* ---------- convites (administrador) ---------- */

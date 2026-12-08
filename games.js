@@ -96,8 +96,8 @@ mole:'<svg viewBox="0 0 44 44"><ellipse cx="22" cy="38" rx="18" ry="5" fill="#2a
 const GAMES={tetris:{name:'Tetris',desc:'Encaixe as peças e feche linhas',run:tetris},snake:{name:'Cobrinha',desc:'Coma e cresça sem bater',run:snake},g2048:{name:'2048',desc:'Junte números iguais',run:g2048},memo:{name:'Memória',desc:'Ache os 8 pares',run:memo},mole:{name:'Toupeira',desc:'Acerte o máximo que puder em 30 segundos',run:mole}};
 
 function menu(){clearT();cur=null;curId=null;CH=null;ALIVE=false;T.textContent='Jogos do Bag3r';S.textContent='';$('#gback').hidden=true;PILL.querySelector('b').textContent='Jogos';PILL.querySelector('i').textContent='';
-const pn=esc(CTX.peer);
-B.innerHTML=`<div class="seg" role="tablist"><button data-m="solo" aria-selected="${MODE=='solo'}">Jogar sozinho</button><button data-m="duel" aria-selected="${MODE=='duel'}">Desafiar ${pn}</button></div>`+
+const pn=esc(CTX.peer);if(!CTX.sendDuel)MODE='solo';
+B.innerHTML=(CTX.sendDuel?'':'<!--')+`<div class="seg" role="tablist"><button data-m="solo" aria-selected="${MODE=='solo'}">Jogar sozinho</button><button data-m="duel" aria-selected="${MODE=='duel'}">Desafiar ${pn}</button></div>`+(CTX.sendDuel?'':'-->')+
 (MODE=='duel'?`<p class="hint">Você joga primeiro. ${pn} recebe a mesma partida, com as mesmas peças e cartas, e tenta bater sua pontuação.</p>`:'')+
 '<div class="menu">'+Object.entries(GAMES).map(([k,g])=>`<button class="tile t-${k}" data-g="${k}">${ICON[k]}<b>${g.name}</b><span>${MODE=='duel'?'Desafiar neste jogo':g.desc}</span><em>Recorde: ${recs[k]||0}</em></button>`).join('')+'</div>';
 B.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{MODE=b.dataset.m;menu()});
@@ -112,7 +112,7 @@ o.innerHTML=`<b>${{win:'Você venceu!',lose:pn+' venceu',tie:'Empate!'}[r]}</b><
 try{CTX.finishDuel&&CTX.finishDuel(ch,sc)}catch(e){console.error(e)}}
 else if(ch){o.innerHTML=`<b>Desafio enviado</b><span>Você fez ${sc} pontos no ${g}. Agora é a vez de ${pn}.</span><div><button data-a="menu">Outros jogos</button></div>`;
 try{CTX.sendDuel&&CTX.sendDuel(id,sc,ch.seed)}catch(e){console.error(e)}}
-else o.innerHTML=`<b>${nr?'Novo recorde!':'Fim de jogo'}</b><span>${sc} pontos · recorde ${Math.max(sc,old)}</span><div><button data-a="again">Jogar de novo</button><button data-a="duel">Desafiar ${pn}</button><button data-a="menu">Outros jogos</button></div>`;
+else o.innerHTML=`<b>${nr?'Novo recorde!':'Fim de jogo'}</b><span>${sc} pontos · recorde ${Math.max(sc,old)}</span><div><button data-a="again">Jogar de novo</button>${CTX.sendDuel?`<button data-a="duel">Desafiar ${pn}</button>`:''}<button data-a="menu">Outros jogos</button></div>`;
 B.appendChild(o);
 o.onclick=e=>{const a=e.target.dataset.a;if(a=='again')play(id);else if(a=='menu')menu();else if(a=='duel'||a=='rev')play(id,{from:'me',seed:rr(1e9)})}}
 function show(){W.hidden=false;W.classList.remove('min');PILL.hidden=true;PAUSED=false}
