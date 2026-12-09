@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '6.2.0';
+const VERSAO = '6.3.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -211,7 +211,7 @@ async function handle(env) {
   await sb.from('envelopes').delete().eq('id', env.id);
 }
 
-const KEEP = ['msg', 'img', 'audio', 'video', 'file', 'duel', 'duelres', 'gsys'];
+const KEEP = ['msg', 'img', 'audio', 'video', 'file', 'sticker', 'loc', 'poll', 'duel', 'duelres', 'gsys'];
 const okAvatar = a => typeof a === 'string' && a.length < 90000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(a);
 const cleanMembers = ms => Array.isArray(ms) ? ms.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string').slice(0, 100).map(x => ({ id: x.id, name: x.name.slice(0, 20) })) : [];
 const cleanReply = r => r && typeof r.id === 'string' ? { id: r.id, name: String(r.name || '').slice(0, 20), text: String(r.text || '').slice(0, 120) } : null;
@@ -223,6 +223,7 @@ async function ingest(b) {
   if (!mine) { const s = await get('contacts', b.from); if (s && s.blocked) return; }
   if (b.t === 'call' || b.t === 'callans' || b.t === 'callend') return onCallSignal(b, mine);
   if (b.t === 'rcpt') return onRcpt(b, mine);
+  if (b.t === 'vote') return onVote(b, mine);
   if (b.t === 'typing') return onTyping(b, mine);
   if (b.t === 'syncreq' || b.t === 'syncpart') return mine ? onSync(b) : undefined;
   if (b.t === 'gkick') return onKick(b, mine);
@@ -256,7 +257,8 @@ async function ingest(b) {
   if (!KEEP.includes(b.t)) return;
   if (await get('msgs', b.id)) return;
   const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
-  if (['img', 'audio', 'video', 'file'].includes(b.t)) m.media = await fetchMedia(b.media, b.t);
+  Object.assign(m, cleanExtra(b));
+  if (['img', 'audio', 'video', 'file'].includes(b.t) || (b.t === 'sticker' && b.media)) m.media = await fetchMedia(b.media, b.t);
   await put('msgs', m);
   if (!mine && b.t !== 'gsys') queueRcpt(b.from, m.fromName, 'd', m.id);
   c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c);
@@ -273,8 +275,8 @@ async function fetchMedia(md, t) {
   if (error) throw Object.assign(new Error('mídia'), { retry: !/not.?found|404/i.test(error.message || '') });
   const k = await crypto.subtle.importKey('raw', ub64(md.k), 'AES-GCM', false, ['decrypt']);
   const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub64(md.iv) }, k, await data.arrayBuffer());
-  const okType = { img: /^image\/(jpeg|png|webp)$/, audio: /^audio\/(webm|mp4|ogg|mpeg|aac)(;[\w=.,\s-]*)?$/, video: /^video\/(mp4|webm|quicktime|3gpp)$/, file: /^[\w.+-]+\/[\w.+-]+$/ }[t];
-  const type = okType.test(md.mime || '') ? md.mime : { img: 'image/jpeg', audio: 'audio/webm', video: 'video/mp4', file: 'application/octet-stream' }[t];
+  const okType = { sticker: /^image\/(png|webp|jpeg|gif)$/, img: /^image\/(jpeg|png|webp|gif)$/, audio: /^audio\/(webm|mp4|ogg|mpeg|aac)(;[\w=.,\s-]*)?$/, video: /^video\/(mp4|webm|quicktime|3gpp)$/, file: /^[\w.+-]+\/[\w.+-]+$/ }[t];
+  const type = okType.test(md.mime || '') ? md.mime : { sticker: 'image/png', img: 'image/jpeg', audio: 'audio/webm', video: 'video/mp4', file: 'application/octet-stream' }[t];
   const blobId = crypto.randomUUID();
   await put('blobs', new Blob([raw], { type }), blobId);
   return { blob: blobId, w: md.w | 0, h: md.h | 0, dur: +md.dur || 0, name: md.name ? cleanName(md.name) : undefined, size: +md.size || 0 };
@@ -291,6 +293,9 @@ function preview(m, c, bare) {
   if (m.t === 'img') return who + '📷 Foto';
   if (m.t === 'audio') return who + '🎤 Áudio';
   if (m.t === 'video') return who + '🎬 Vídeo';
+  if (m.t === 'sticker') return who + '💟 Figurinha';
+  if (m.t === 'loc') return who + '📍 Localização';
+  if (m.t === 'poll') return who + '📊 ' + ((m.poll && m.poll.q) || 'Enquete');
   if (m.t === 'file') return who + '📎 ' + ((m.media && m.media.name) || 'Arquivo');
   if (m.t === 'sys' || m.t === 'calllog' || m.t === 'gsys') return m.text;
   if (m.t === 'duel') return (m.mine ? 'Você desafiou' : (m.fromName || c.name) + ' desafiou') + ' no ' + Games.name(m.game);
@@ -355,7 +360,7 @@ async function sendLocal(chat, body, extra) {
   if (chat.blocked) { toast('Desbloqueie para enviar.'); return; }
   if (chat.left) { toast('Você saiu deste grupo.'); return; }
   body.id = body.id || crypto.randomUUID(); body.ts = Date.now();
-  const m = { id: body.id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts: body.ts, t: body.t, text: body.text || '', game: body.game, seed: body.seed, score: body.score, ref: body.ref, reply: body.reply || null, status: 'sending', ...(extra || {}) };
+  const m = { id: body.id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts: body.ts, t: body.t, text: body.text || '', game: body.game, seed: body.seed, score: body.score, ref: body.ref, reply: body.reply || null, s: body.s, loc: body.loc, poll: body.poll, votes: body.poll ? {} : undefined, status: 'sending', ...(extra || {}) };
   await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = m.ts; c.preview = preview(m, c); await put('contacts', c);
   if (CUR === chat.id) renderMsgs(); renderList();
@@ -491,7 +496,7 @@ async function msgEl(m, c, byId, answered) {
     el.innerHTML = `<span>Resultado · ${esc(Games.name(m.game))}</span><b>Você ${me ?? '?'} × ${them ?? '?'} ${esc(c.name)}</b><em>${esc(w)}</em>`;
     return el;
   }
-  el.className = 'm ' + (m.mine ? 'me' : 'them');
+  el.className = 'm ' + (m.mine ? 'me' : 'them') + (m.t === 'sticker' && !m.deleted ? ' stk' : '');
   if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = m.fromName || '?'; el.appendChild(w); }
   if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
   if (m.reply) {
@@ -515,6 +520,13 @@ async function msgEl(m, c, byId, answered) {
     if (m.media) a.src = await blobUrl(m.media.blob);
     el.appendChild(a);
     if (m.media && m.media.dur) { const d = document.createElement('span'); d.className = 'small'; d.textContent = '🎤 ' + fmt(m.media.dur); el.appendChild(d); }
+  } else if (m.t === 'sticker') {
+    if (m.media) { const i = document.createElement('img'); i.alt = 'Figurinha'; i.src = await blobUrl(m.media.blob); el.appendChild(i); }
+    else el.insertAdjacentHTML('beforeend', stickerSvg(m.s));
+  } else if (m.t === 'loc' && m.loc) {
+    el.appendChild(locCard(m.loc));
+  } else if (m.t === 'poll' && m.poll) {
+    el.classList.add('pollm'); el.appendChild(pollCard(m, c));
   } else if (m.t === 'video') {
     const v = document.createElement('video'); v.controls = true; v.preload = 'metadata'; v.playsInline = true; v.className = 'vid';
     if (m.media) v.src = await blobUrl(m.media.blob); el.appendChild(v);
@@ -544,10 +556,11 @@ function bindMenu(el, m, c) {
 }
 $('#msgs').addEventListener('scroll', () => clearTimeout(LP), { passive: true });
 function msgMenu(m, c) {
-  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio', 'video', 'file'].includes(m.t);
+  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio', 'video', 'file', 'sticker', 'loc', 'poll'].includes(m.t);
   const d = dialog(`<div class="menu1">
     ${!m.deleted && !c.blocked && !c.left ? '<button data-a="rep">Responder</button>' : ''}
     ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
+    ${m.t === 'sticker' && m.media && !m.deleted ? '<button data-a="sv">Salvar nas minhas figurinhas</button>' : ''}
     <button data-a="me" class="perigo">Apagar para mim</button>
     ${canAll ? '<button data-a="all" class="perigo">Apagar para todos</button>' : ''}
     <button data-x>Cancelar</button></div>`);
@@ -555,6 +568,7 @@ function msgMenu(m, c) {
     const a = e.target.dataset.a; if (!a && !e.target.closest('[data-x]') && e.target !== d) return; d.remove(); if (!a) return;
     if (a === 'rep') setReply(m, c);
     if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
+    if (a === 'sv') { const bl = await get('blobs', m.media.blob); if (bl) { await saveSticker(bl); toast('Figurinha salva.'); } }
     if (a === 'me') { await delKey('msgs', m.id); renderMsgs(); }
     if (a === 'all') {
       try { await sendBody(c, { id: crypto.randomUUID(), t: 'del', ref: m.id }); Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); renderMsgs(); }
@@ -582,7 +596,7 @@ $('#fSend').addEventListener('submit', async e => {
   txt.value = ''; txt.style.height = 'auto';
   const c = await get('contacts', CUR); sendLocal(c, { t: 'msg', text: v.slice(0, 8000), reply: takeReply() });
 });
-$('#bPic').onclick = () => $('#fPic').click();
+$('#bPic').onclick = () => attachMenu();
 $('#fPic').onchange = async e => { const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendFile(c, f); e.target.value = ''; };
 txt.addEventListener('paste', async e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && CUR) { e.preventDefault(); sendImage(await get('contacts', CUR), f); } });
 
@@ -919,6 +933,7 @@ const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).to
 const MAXB = 25 * 1024 * 1024;
 async function sendFile(chat, f) {
   if (/^image\/(jpeg|png|webp|heic|heif|bmp)$/.test(f.type)) return sendImage(chat, f);
+  if (f.type === 'image/gif' && f.size <= 8 * 1024 * 1024) { let w = 0, h = 0; try { const bm = await createImageBitmap(f); w = bm.width; h = bm.height; } catch {} return sendMedia(chat, f, 'img', { w, h }); }
   if (f.size > MAXB) { toast(`"${f.name}" passa de 25 MB e não pode ser enviado.`); return; }
   if (/^video\/(mp4|webm|quicktime|3gpp)$/.test(f.type)) return sendMedia(chat, f, 'video', { size: f.size });
   return sendMedia(chat, f, 'file', { name: cleanName(f.name), size: f.size });
@@ -1155,6 +1170,161 @@ document.addEventListener('visibilitychange', async () => {
   beat(); closePushNotes();
   if (CUR) { markRead(CUR); loadPresence(await get('contacts', CUR)); }
 });
+
+/* ---------- 6.3: figurinhas, GIFs, localização e enquetes ---------- */
+const INK = '#1b1b1b';
+const FACES = {
+  feliz: `<circle cx="78" cy="82" r="8" fill="${INK}"/><circle cx="122" cy="82" r="8" fill="${INK}"/><path d="M72 102 Q100 130 128 102" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+  rindo: `<path d="M66 86 Q78 70 90 86M110 86 Q122 70 134 86" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M70 100 Q100 142 130 100 Z" fill="${INK}"/><path d="M84 116 Q100 128 116 116 Q100 134 84 116" fill="#ff7a8a"/><ellipse cx="58" cy="98" rx="6" ry="9" fill="#7fd3ff"/><ellipse cx="142" cy="98" rx="6" ry="9" fill="#7fd3ff"/>`,
+  amor: `<path d="M78 92 C66 80 72 68 78 76 C84 68 90 80 78 92Z M122 92 C110 80 116 68 122 76 C128 68 134 80 122 92Z" fill="#e0263b"/><path d="M76 104 Q100 128 124 104" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+  sono: `<path d="M68 86 L88 86M112 86 L132 86" stroke="${INK}" stroke-width="6" stroke-linecap="round"/><circle cx="100" cy="112" r="7" stroke="${INK}" stroke-width="5" fill="none"/><text x="146" y="48" font-family="Arial" font-weight="900" font-size="26" fill="${INK}">Zz</text>`,
+  piscando: `<circle cx="78" cy="82" r="8" fill="${INK}"/><path d="M112 84 Q122 74 132 84" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M72 102 Q100 130 128 102" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse cx="108" cy="118" rx="8" ry="6" fill="#ff7a8a"/>`,
+  triste: `<circle cx="78" cy="84" r="8" fill="${INK}"/><circle cx="122" cy="84" r="8" fill="${INK}"/><path d="M76 120 Q100 100 124 120" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse cx="128" cy="102" rx="5" ry="8" fill="#7fd3ff"/>`,
+  surpreso: `<circle cx="78" cy="82" r="13" fill="#fff" stroke="${INK}" stroke-width="4"/><circle cx="122" cy="82" r="13" fill="#fff" stroke="${INK}" stroke-width="4"/><circle cx="78" cy="82" r="6" fill="${INK}"/><circle cx="122" cy="82" r="6" fill="${INK}"/><ellipse cx="100" cy="116" rx="10" ry="13" fill="${INK}"/>`,
+  legal: `<rect x="62" y="72" width="32" height="20" rx="7" fill="${INK}"/><rect x="106" y="72" width="32" height="20" rx="7" fill="${INK}"/><path d="M94 78 L106 78" stroke="${INK}" stroke-width="5"/><path d="M80 110 Q104 122 124 104" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+  bravo: `<path d="M64 68 L90 80M136 68 L110 80" stroke="${INK}" stroke-width="7" stroke-linecap="round"/><circle cx="80" cy="88" r="7" fill="${INK}"/><circle cx="120" cy="88" r="7" fill="${INK}"/><path d="M78 120 Q100 106 122 120" stroke="${INK}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+  pensando: `<circle cx="74" cy="78" r="7" fill="${INK}"/><circle cx="116" cy="78" r="7" fill="${INK}"/><path d="M84 112 L118 106" stroke="${INK}" stroke-width="6" stroke-linecap="round"/><text x="146" y="52" font-family="Arial" font-weight="900" font-size="34" fill="${INK}">?</text>`,
+};
+const STK = [
+  ['bomdia', '#ffc93c', 'feliz', 'Bom dia!'], ['boanoite', '#7b6be0', 'sono', 'Boa noite'], ['kkk', '#2fbf71', 'rindo', 'kkkkk'], ['valeu', '#1f8fd6', 'piscando', 'Valeu!'],
+  ['teamo', '#ff6b9a', 'amor', 'Te amo'], ['saudade', '#9b8be0', 'triste', 'Saudade'], ['oque', '#ff8a3c', 'surpreso', 'O quê?!'], ['fechado', '#0fb39a', 'legal', 'Fechado!'],
+  ['affe', '#e0452b', 'bravo', 'Affe'], ['hmm', '#c9a06a', 'pensando', 'Hmm…'], ['parabens', '#ff5aa5', 'rindo', 'Parabéns!'], ['chegando', '#2fbf71', 'piscando', 'Tô chegando'],
+  ['sim', '#3ccf7a', 'feliz', 'Sim!'], ['nao', '#e0452b', 'bravo', 'Não'], ['obrigado', '#ffc93c', 'amor', 'Obrigado!'], ['quesono', '#8597a8', 'sono', 'Que sono'],
+];
+function stickerSvg(id) {
+  const s = STK.find(x => x[0] === id) || STK[0];
+  return `<svg viewBox="0 0 200 200" role="img" aria-label="${esc(s[3])}"><circle cx="100" cy="92" r="72" fill="${s[1]}" stroke="${INK}" stroke-width="5"/><ellipse cx="74" cy="50" rx="18" ry="9" fill="#fff" opacity=".35"/>${FACES[s[2]]}<rect x="22" y="150" width="156" height="38" rx="19" fill="#fff" stroke="${INK}" stroke-width="4"/><text x="100" y="176" text-anchor="middle" font-family="Nunito,Segoe UI,Arial,sans-serif" font-weight="900" font-size="21" fill="${INK}">${esc(s[3])}</text></svg>`;
+}
+function cleanPoll(p) {
+  if (!p || typeof p.q !== 'string' || !Array.isArray(p.opts)) return null;
+  const opts = p.opts.filter(o => typeof o === 'string' && o.trim()).slice(0, 12).map(o => o.slice(0, 100));
+  return opts.length < 2 ? null : { q: p.q.slice(0, 200), opts, multi: !!p.multi };
+}
+function cleanExtra(b) {
+  const x = {};
+  if (b.t === 'sticker' && typeof b.s === 'string') x.s = b.s.slice(0, 20);
+  if (b.t === 'loc' && b.loc && isFinite(b.loc.lat) && isFinite(b.loc.lng) && Math.abs(b.loc.lat) <= 85 && Math.abs(b.loc.lng) <= 180) x.loc = { lat: +b.loc.lat, lng: +b.loc.lng, acc: Math.max(0, Math.round(+b.loc.acc || 0)) };
+  if (b.t === 'poll') { x.poll = cleanPoll(b.poll); x.votes = {}; }
+  return x;
+}
+
+/* menu do clipe */
+function attachMenu() {
+  if (!CUR) return;
+  const d = dialog(`<div class="menu1"><button data-a="f">📎 Foto, vídeo ou arquivo</button><button data-a="s">💟 Figurinha</button><button data-a="l">📍 Localização</button><button data-a="p">📊 Enquete</button><button data-x>Cancelar</button></div>`);
+  d.onclick = async e => {
+    const a = e.target.dataset.a; if (!a) return; d.remove();
+    if (a === 'f') { $('#fPic').click(); return; }
+    const c = await get('contacts', CUR); if (!c) return;
+    if (c.blocked || c.left) { toast(c.blocked ? 'Desbloqueie para enviar.' : 'Você não faz mais parte deste grupo.'); return; }
+    ({ s: stickerPicker, l: sendLocation, p: pollDialog })[a](c);
+  };
+}
+
+/* figurinhas */
+async function makeSticker(f) {
+  try {
+    const bmp = await createImageBitmap(f), s = Math.min(bmp.width, bmp.height);
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const x = cv.getContext('2d'); x.beginPath(); x.roundRect ? x.roundRect(8, 8, 240, 240, 40) : x.rect(8, 8, 240, 240); x.clip();
+    x.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 8, 8, 240, 240);
+    return await new Promise(r => cv.toBlob(r, 'image/png'));
+  } catch { return null; }
+}
+async function saveSticker(blob) {
+  const list = (await get('kv', 'stickers')) || [], id = crypto.randomUUID();
+  await put('blobs', blob, id); list.unshift({ blob: id }); await put('kv', list.slice(0, 60), 'stickers');
+}
+async function stickerPicker(c) {
+  const mine = (await get('kv', 'stickers')) || [];
+  const mu = await Promise.all(mine.map(x => blobUrl(x.blob)));
+  const d = dialog(`<h3>Figurinhas</h3><div class="stkgrid">${STK.map(s => `<button data-s="${s[0]}" aria-label="${esc(s[3])}">${stickerSvg(s[0])}</button>`).join('')}${mine.map((x, i) => mu[i] ? `<button data-m="${i}" aria-label="Minha figurinha"><img src="${esc(mu[i])}" alt=""></button>` : '').join('')}</div>
+    <div class="row" style="justify-content:space-between"><button type="button" class="btn sec" id="mk">Criar com uma foto</button><button class="btn sec" data-x>Fechar</button></div><input type="file" id="stkIn" accept="image/*" hidden>`);
+  d.onclick = async e => {
+    const b = e.target.closest('[data-s],[data-m]'); if (!b) return; d.remove();
+    if (b.dataset.s) sendLocal(c, { t: 'sticker', s: b.dataset.s, reply: takeReply() });
+    else { const x = mine[+b.dataset.m], blob = x && await get('blobs', x.blob); if (blob) sendMedia(c, blob, 'sticker', { w: 256, h: 256 }); }
+  };
+  d.querySelector('#mk').onclick = e => { e.stopPropagation(); d.querySelector('#stkIn').click(); };
+  d.querySelector('#stkIn').onchange = async e => {
+    const f = e.target.files[0]; d.remove(); if (!f) return;
+    const blob = await makeSticker(f); if (!blob) { toast('Não consegui usar essa imagem.'); return; }
+    await saveSticker(blob); sendMedia(c, blob, 'sticker', { w: 256, h: 256 });
+  };
+}
+
+/* localização */
+function sendLocation(c) {
+  if (!navigator.geolocation) { toast('Este aparelho não informa a localização.'); return; }
+  toast('Pegando sua localização…', 8000);
+  navigator.geolocation.getCurrentPosition(p => {
+    const loc = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+    $('#toast').hidden = true;
+    const d = dialog(`<h3>Enviar localização</h3><div id="pv"></div><p class="small">Sua localização atual${loc.acc ? `, com precisão de uns ${loc.acc} m` : ''}. Ela vai criptografada, só para ${esc(c.name)}.</p><div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="ok">Enviar</button></div>`);
+    d.querySelector('#pv').appendChild(locCard(loc));
+    d.querySelector('#ok').onclick = () => { d.remove(); sendLocal(c, { t: 'loc', loc, reply: takeReply() }); };
+  }, e => toast(e.code === 1 ? 'Permita o acesso à localização para enviar.' : 'Não consegui pegar a localização. Tente de novo.'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+}
+function locCard(loc) {
+  const z = 16, n = 2 ** z, W = 240, H = 150;
+  const xf = (loc.lng + 180) / 360 * n, r = loc.lat * Math.PI / 180, yf = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+  const tx = Math.floor(xf), ty = Math.floor(yf), px = (xf - tx) * 256, py = (yf - ty) * 256;
+  const box = document.createElement('div');
+  let tiles = '';
+  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++)
+    tiles += `<img alt="" loading="lazy" src="https://tile.openstreetmap.org/${z}/${tx + dx}/${ty + dy}.png" style="left:${Math.round(dx * 256 - px + W / 2)}px;top:${Math.round(dy * 256 - py + H / 2)}px">`;
+  const maps = `https://www.google.com/maps?q=${loc.lat},${loc.lng}`;
+  box.innerHTML = `<a class="map" href="${maps}" target="_blank" rel="noopener">${tiles}<span class="pin">📍</span><span class="att">© OpenStreetMap</span></a><div class="locl"><span>📍 Localização${loc.acc ? ` · ±${loc.acc} m` : ''}</span><a href="${maps}" target="_blank" rel="noopener">Abrir no mapa</a></div>`;
+  return box;
+}
+
+/* enquetes */
+function pollDialog(c) {
+  const d = dialog(`<h3>Nova enquete</h3><form><label class="field"><span>Pergunta</span><input class="inp" name="q" maxlength="200" required></label><div id="ops"></div>
+    <button type="button" class="btn sec" id="addo" style="margin-bottom:10px">+ Opção</button>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" name="multi" style="width:20px;height:20px"> Permitir mais de uma resposta</label>
+    <div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Enviar</button></div></form>`);
+  const ops = d.querySelector('#ops');
+  const add = () => { if (ops.children.length >= 12) return; ops.insertAdjacentHTML('beforeend', `<input class="inp" maxlength="100" placeholder="Opção ${ops.children.length + 1}" style="margin-bottom:8px">`); };
+  add(); add(); d.querySelector('#addo').onclick = add;
+  d.querySelector('form').onsubmit = e => {
+    e.preventDefault(); const q = e.target.q.value.trim(), opts = [...ops.querySelectorAll('input')].map(i => i.value.trim()).filter(Boolean);
+    if (!q || opts.length < 2) { d.querySelector('.erro').textContent = 'Escreva a pergunta e pelo menos 2 opções.'; return; }
+    d.remove(); sendLocal(c, { t: 'poll', poll: { q, opts, multi: e.target.multi.checked } });
+  };
+}
+function pollCard(m, c) {
+  const d = document.createElement('div'); d.className = 'poll';
+  const votes = m.votes || {}, lists = Object.values(votes).filter(v => Array.isArray(v) && v.length);
+  const counts = m.poll.opts.map((_, i) => lists.filter(v => v.includes(i)).length), total = lists.length, my = votes[ME.uid] || [];
+  d.innerHTML = `<b class="pq">📊 ${esc(m.poll.q)}</b><span class="small">${m.poll.multi ? 'Escolha uma ou mais opções' : 'Escolha uma opção'}</span>` +
+    m.poll.opts.map((o, i) => { const pct = total ? Math.round(counts[i] / total * 100) : 0; return `<button class="po${my.includes(i) ? ' sel' : ''}" data-i="${i}"><span class="pb" style="width:${pct}%"></span><span class="pt">${my.includes(i) ? '✔ ' : ''}${esc(o)}</span><span class="pn">${counts[i]}</span></button>`; }).join('') +
+    `<button class="pv">${total} ${total === 1 ? 'voto' : 'votos'}${total ? ' · ver quem votou' : ''}</button>`;
+  d.onclick = e => {
+    const b = e.target.closest('.po'); if (b) { e.stopPropagation(); castVote(m, c, +b.dataset.i); return; }
+    if (e.target.closest('.pv') && total) { e.stopPropagation(); showVotes(m, c); }
+  };
+  return d;
+}
+async function castVote(m, c, i) {
+  if (c.blocked || c.left) return;
+  const cur = (m.votes && m.votes[ME.uid]) || [];
+  const sel = m.poll.multi ? (cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i].sort((a, b) => a - b)) : (cur.includes(i) ? [] : [i]);
+  m.votes = { ...(m.votes || {}), [ME.uid]: sel }; await put('msgs', m); renderMsgs();
+  try { await sendBody(c, { id: crypto.randomUUID(), t: 'vote', ref: m.id, sel }); } catch (e) { toast(e.message); }
+}
+async function onVote(b) {
+  if (typeof b.ref !== 'string' || !Array.isArray(b.sel)) return;
+  const m = await get('msgs', b.ref); if (!m || m.t !== 'poll' || !m.poll) return;
+  const sel = [...new Set(b.sel.filter(i => Number.isInteger(i) && i >= 0 && i < m.poll.opts.length))].slice(0, m.poll.multi ? 12 : 1);
+  m.votes = { ...(m.votes || {}), [b.from]: sel }; await put('msgs', m);
+  if (CUR === m.chat) renderSoon();
+}
+function showVotes(m, c) {
+  const names = new Map((c.members || []).map(x => [x.id, x.name])); names.set(c.id, c.name); names.set(ME.uid, 'Você');
+  const votes = m.votes || {};
+  dialog(`<h3>${esc(m.poll.q)}</h3>${m.poll.opts.map((o, i) => { const who = Object.entries(votes).filter(([, v]) => Array.isArray(v) && v.includes(i)).map(([u]) => names.get(u) || '?'); return `<p style="margin:8px 0 2px"><b>${esc(o)}</b> <span class="small">(${who.length})</span></p><p class="small" style="margin:0">${who.length ? who.map(esc).join(', ') : 'ninguém'}</p>`; }).join('')}<div class="row"><button class="btn" data-x>Fechar</button></div>`);
+}
 
 /* ---------- convites (administrador) ---------- */
 const ALFA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
