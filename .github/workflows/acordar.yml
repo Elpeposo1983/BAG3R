@@ -1,11 +1,14 @@
 # Mantém o servidor do Bag3r (Supabase grátis) acordado: o plano grátis pausa
-# depois de 7 dias sem uso. Roda a cada 2 dias e registra a data em .acordado,
+# depois de 7 dias sem uso. Roda todo dia e registra a data em .acordado,
 # para o GitHub não desligar a rotina por falta de atividade no repositório.
 name: Manter servidor acordado
 on:
   schedule:
-    - cron: '17 11 */2 * *'
+    - cron: '17 11 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/acordar.yml']
 permissions:
   contents: write
 jobs:
