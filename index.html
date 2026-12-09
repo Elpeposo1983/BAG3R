@@ -130,6 +130,9 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 .po{position:relative;display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0 10px;text-align:left;overflow:hidden}
 .po .pb{position:absolute;left:0;top:0;bottom:0;background:rgba(47,191,113,.28);transition:width .3s}.po .pt,.po .pn{position:relative}.po.sel{border-color:var(--acc);font-weight:700}.po .pn{font-weight:800}
 .pv{border:0;background:none;color:var(--acc2);font-size:12px;font-weight:700;text-align:left;padding:2px 0}
+.regras{margin:0 0 6px;padding-left:20px}.regras li{margin:0 0 8px}.regras b{display:block}.regras span{font-size:14px;color:var(--mute)}
+.regbox{background:var(--bg);border-radius:12px;padding:10px 12px;margin-bottom:10px}.regbox>b{display:block;margin-bottom:6px}.regbox .regras li{margin-bottom:6px}.regbox .regras span{font-size:13px}
+.aceito{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}.aceito input{width:20px;height:20px}
 .net{background:var(--err);color:#fff;text-align:center;font-size:13px;padding:4px}
 </style></head><body>
 
@@ -139,12 +142,12 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
     <p class="small" style="margin:0">Mensagens privadas, só por convite.</p>
     <div class="tabs" role="tablist"><button id="tLogin" aria-selected="true">Entrar</button><button id="tSign" aria-selected="false">Criar conta</button></div>
     <form id="fAuth">
-      <label class="field"><span>Nome de usuário</span><input class="inp" id="aUser" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_.]{3,20}" title="3 a 20 letras, números, ponto ou _"></label>
+      <label class="field"><span>Seu nome no Bag3r</span><input class="inp" id="aUser" autocomplete="username" required minlength="2" maxlength="25" placeholder="Ex.: Jó"></label>
       <label class="field"><span>Senha</span><div class="pw"><input class="inp" id="aPass" type="password" autocomplete="current-password" required minlength="8"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
       <div id="signExtra" hidden>
         <label class="field"><span>Repita a senha</span><div class="pw"><input class="inp" id="aPass2" type="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
         <label class="field"><span>Código de convite</span><input class="inp" id="aInv" autocomplete="off" placeholder="BAG3R-XXXX-XXXX"></label>
-        <p class="small">Só entra quem tem um código de convite.</p>
+        <div class="regbox"><b>Regras do Bag3r</b><div id="regList"></div><label class="aceito"><input type="checkbox" id="aRegras"> Li e concordo com as regras</label></div><p class="small">Só entra quem tem um código de convite.</p>
       </div>
       <div class="erro" id="aErr"></div>
       <button class="btn" id="aGo" style="width:100%">Entrar</button>

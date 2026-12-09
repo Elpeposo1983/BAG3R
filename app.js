@@ -2,15 +2,15 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '6.3.0';
+const VERSAO = '6.4.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const te = new TextEncoder(), td = new TextDecoder();
 const ERR = {
-  nome_invalido: 'Nome inválido: use de 3 a 20 letras, números, ponto ou _.',
-  nome_em_uso: 'Esse nome de usuário já está em uso.',
+  nome_invalido: 'Use seu nome real: só letras, de 2 a 25 caracteres.',
+  nome_em_uso: 'Já existe alguém com esse nome. Use nome e sobrenome (ex.: Jó Silva).',
   convite_invalido: 'Convite inválido, já usado ou vencido.',
   senha_curta: 'A senha precisa ter pelo menos 8 caracteres.',
   dados_incompletos: 'Preencha todos os campos.',
@@ -98,6 +98,16 @@ async function deviceInfo(id) {
   if (data) devCache.set(id, data);
   return data;
 }
+const DEVID = new Map();
+async function devicesById(uid, fresh) {
+  const c = DEVID.get(uid);
+  if (!fresh && c && Date.now() - c.at < 120000) return c.rows;
+  const { data, error } = await sb.rpc('find_devices', { p_uid: uid });
+  if (error) throw error;
+  DEVID.set(uid, { at: Date.now(), rows: data || [] });
+  return data || [];
+}
+const dn = c => (c && (c.alias || c.name)) || '?';
 async function devicesOf(username, fresh) {
   const c = userDevs.get(username.toLowerCase());
   if (!fresh && c && Date.now() - c.at < 120000) return c.rows;
@@ -119,9 +129,10 @@ document.addEventListener('click', e => { const b = e.target.closest('.eye'); if
 
 $('#fAuth').addEventListener('submit', async e => {
   e.preventDefault();
-  const u = $('#aUser').value.trim(), p = $('#aPass').value, btn = $('#aGo');
+  const u = normNome($('#aUser').value), p = $('#aPass').value, btn = $('#aGo');
   $('#aErr').textContent = '';
   if (signMode && p !== $('#aPass2').value) { $('#aErr').textContent = 'As senhas não são iguais.'; return; }
+  if (signMode && !$('#aRegras').checked) { $('#aErr').textContent = 'Leia e aceite as regras para criar a conta.'; return; }
   btn.disabled = true; btn.textContent = signMode ? 'Criando…' : 'Entrando…';
   try { signMode ? await signup(u, p, $('#aInv').value.trim()) : await login(u, p); }
   catch (er) { $('#aErr').textContent = er.message || 'Algo deu errado. Tente de novo.'; }
@@ -137,7 +148,7 @@ async function login(username, password) {
   await startSession(data.user, username);
 }
 async function signup(username, password, invite) {
-  if (!/^[A-Za-z0-9_.]{3,20}$/.test(username)) throw new Error(ERR.nome_invalido);
+  if (!NOME_RE.test(username)) throw new Error(ERR.nome_invalido);
   if (password.length < 8) throw new Error(ERR.senha_curta);
   const keys = await newKeys();
   let r, j = {};
@@ -224,6 +235,8 @@ async function ingest(b) {
   if (b.t === 'call' || b.t === 'callans' || b.t === 'callend') return onCallSignal(b, mine);
   if (b.t === 'rcpt') return onRcpt(b, mine);
   if (b.t === 'vote') return onVote(b, mine);
+  if (b.t === 'rename') return onRename(b, mine);
+  if (b.t === 'adminrename') return mine ? undefined : onAdminRename(b);
   if (b.t === 'typing') return onTyping(b, mine);
   if (b.t === 'syncreq' || b.t === 'syncpart') return mine ? onSync(b) : undefined;
   if (b.t === 'gkick') return onKick(b, mine);
@@ -236,7 +249,8 @@ async function ingest(b) {
     if (c.members.some(x => x.id === ME.uid)) c.left = false;
   } else {
     chatId = mine ? b.peer : b.from;
-    c = (await get('contacts', chatId)) || { id: chatId, name: String(mine ? b.peerName : b.name).slice(0, 20), unread: 0 };
+    c = (await get('contacts', chatId)) || { id: chatId, name: String(mine ? b.peerName : b.name).slice(0, 25), unread: 0 };
+    if (!mine && typeof b.name === 'string' && b.name && c.name !== b.name.slice(0, 25)) c.name = b.name.slice(0, 25);
   }
   if (!chatId) return;
   if (b.t === 'del') {
@@ -267,7 +281,7 @@ async function ingest(b) {
   await put('contacts', c);
   renderList();
   if (CUR === chatId) { headerFor(c); renderMsgs(); if (viewing) markRead(chatId); }
-  if (!mine && !viewing) notify(c.name, (c.group ? m.fromName + ': ' : '') + preview(m, c, true));
+  if (!mine && !viewing) notify(dn(c), (c.group ? m.fromName + ': ' : '') + preview(m, c, true));
 }
 async function fetchMedia(md, t) {
   md = md || {};
@@ -298,7 +312,7 @@ function preview(m, c, bare) {
   if (m.t === 'poll') return who + '📊 ' + ((m.poll && m.poll.q) || 'Enquete');
   if (m.t === 'file') return who + '📎 ' + ((m.media && m.media.name) || 'Arquivo');
   if (m.t === 'sys' || m.t === 'calllog' || m.t === 'gsys') return m.text;
-  if (m.t === 'duel') return (m.mine ? 'Você desafiou' : (m.fromName || c.name) + ' desafiou') + ' no ' + Games.name(m.game);
+  if (m.t === 'duel') return (m.mine ? 'Você desafiou' : (m.fromName || dn(c)) + ' desafiou') + ' no ' + Games.name(m.game);
   if (m.t === 'duelres') return 'Resultado do desafio · ' + Games.name(m.game);
   return who + m.text.slice(0, 80);
 }
@@ -317,14 +331,14 @@ async function recipients(chat, opts = {}) {
   if (chat.group) {
     for (const mb of chat.members || []) {
       if (mb.id === ME.uid) continue;
-      try { out.push(...(await devicesOf(mb.name, true)).filter(d => d.user_id === mb.id)); } catch {}
+      try { out.push(...(await devicesById(mb.id, true))); } catch {}
     }
     if (!out.length && opts.own !== false && (chat.members || []).length > 1) throw new Error('Ninguém do grupo tem aparelho conectado.');
   } else {
-    out = (await devicesOf(chat.name, true)).filter(d => d.user_id === chat.id);
-    if (!out.length) throw new Error(chat.name + ' não tem nenhum aparelho conectado.');
+    out = await devicesById(chat.id, true);
+    if (!out.length) throw new Error(dn(chat) + ' não tem nenhum aparelho conectado.');
   }
-  if (opts.own !== false) out.push(...(await devicesOf(ME.username)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev));
+  if (opts.own !== false) out.push(...(await devicesById(ME.uid)).filter(d => d.device_id !== K.dev));
   return out;
 }
 function stampBody(chat, body) {
@@ -412,7 +426,7 @@ const initial = n => (String(n || '?').trim()[0] || '?').toUpperCase();
 const hhmm = ts => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 const GROUP_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2c2.6.2 4.4 1.8 5 4.8"/></svg>';
-const avInner = c => c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : c.group ? GROUP_SVG : esc(initial(c.name));
+const avInner = c => c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : c.group ? GROUP_SVG : esc(initial(dn(c)));
 function dayLabel(ts) {
   const d = new Date(ts), t = new Date(); const y = new Date(); y.setDate(t.getDate() - 1);
   if (d.toDateString() === t.toDateString()) return 'Hoje';
@@ -421,7 +435,7 @@ function dayLabel(ts) {
 }
 async function blobUrl(id) { if (urls.has(id)) return urls.get(id); const b = await get('blobs', id); if (!b) return ''; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
 
-const ciHtml = c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
+const ciHtml = c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(dn(c))}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
 async function renderList() {
   if (!DB) return;
   const cs = (await all('contacts')).sort((a, b) => (b.last || 0) - (a.last || 0));
@@ -435,13 +449,13 @@ async function renderList() {
 $('#chats').addEventListener('click', async e => { const b = e.target.closest('.ci'); if (!b) return; await openChat(b.dataset.id); if (b.dataset.m) setTimeout(() => jumpTo(b.dataset.m), 150); });
 
 function headerFor(c) {
-  $('#cName').textContent = c.name; $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
+  $('#cName').textContent = dn(c); $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
   $('#chatv .who small').textContent = c.group ? `${(c.members || []).length} participantes` : 'criptografado de ponta a ponta';
   $('#bVoice').hidden = $('#bVideo').hidden = !!c.group;
   const bb = $('#blockbar');
   if (c.blocked || c.left) {
     bb.hidden = false; $('#fSend').hidden = true; $('#recbar').hidden = true;
-    bb.innerHTML = c.blocked ? `Você bloqueou ${esc(c.name)}. <button class="btn sec" id="unblk">Desbloquear</button>` : 'Você não faz mais parte deste grupo.';
+    bb.innerHTML = c.blocked ? `Você bloqueou ${esc(dn(c))}. <button class="btn sec" id="unblk">Desbloquear</button>` : 'Você não faz mais parte deste grupo.';
     const u = bb.querySelector('#unblk'); if (u) u.onclick = () => setBlocked(c.id, false);
   } else { bb.hidden = true; if (!REC) $('#fSend').hidden = false; }
   updateSub();
@@ -455,8 +469,11 @@ async function openChat(id) {
 }
 $('#back').onclick = () => { CUR = null; $('#main').classList.remove('inchat'); $('#chatv').hidden = true; $('#noconv').hidden = false; renderList(); };
 
+let ALIAS = new Map();
+async function loadAliases() { ALIAS = new Map((await all('contacts')).filter(x => !x.group && x.alias).map(x => [x.id, x.alias])); }
 async function renderMsgs() {
   const id = CUR; if (!id) return;
+  await loadAliases();
   const c = await get('contacts', id);
   const ms = (await byChat(id)).sort((a, b) => a.ts - b.ts);
   if (CUR !== id) return;
@@ -492,12 +509,12 @@ async function msgEl(m, c, byId, answered) {
     const duel = byId.get(m.ref); const other = duel ? duel.score : null;
     const me = m.mine ? m.score : other, them = m.mine ? other : m.score;
     el.className = 'res';
-    const w = me == null || them == null ? '' : me > them ? 'Você venceu' : me < them ? c.name + ' venceu' : 'Empate';
-    el.innerHTML = `<span>Resultado · ${esc(Games.name(m.game))}</span><b>Você ${me ?? '?'} × ${them ?? '?'} ${esc(c.name)}</b><em>${esc(w)}</em>`;
+    const w = me == null || them == null ? '' : me > them ? 'Você venceu' : me < them ? dn(c) + ' venceu' : 'Empate';
+    el.innerHTML = `<span>Resultado · ${esc(Games.name(m.game))}</span><b>Você ${me ?? '?'} × ${them ?? '?'} ${esc(dn(c))}</b><em>${esc(w)}</em>`;
     return el;
   }
   el.className = 'm ' + (m.mine ? 'me' : 'them') + (m.t === 'sticker' && !m.deleted ? ' stk' : '');
-  if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = m.fromName || '?'; el.appendChild(w); }
+  if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = ALIAS.get(m.from) || m.fromName || '?'; el.appendChild(w); }
   if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
   if (m.reply) {
     const q = document.createElement('div'); q.className = 'q';
@@ -507,7 +524,7 @@ async function msgEl(m, c, byId, answered) {
   if (m.t === 'duel') {
     el.classList.add('duel');
     const done = answered.has(m.id);
-    el.insertAdjacentHTML('beforeend', `<div class="dh">${Games.icon(m.game)}<div><b>Desafio · ${esc(Games.name(m.game))}</b><p>${m.mine ? `Você fez ${m.score} pontos e desafiou ${esc(c.name)}.` : `${esc(c.name)} fez ${m.score} pontos. Mesma partida pra você. Consegue bater?`}</p></div></div>` +
+    el.insertAdjacentHTML('beforeend', `<div class="dh">${Games.icon(m.game)}<div><b>Desafio · ${esc(Games.name(m.game))}</b><p>${m.mine ? `Você fez ${m.score} pontos e desafiou ${esc(dn(c))}.` : `${esc(dn(c))} fez ${m.score} pontos. Mesma partida pra você. Consegue bater?`}</p></div></div>` +
       (m.mine ? '' : `<button class="acc"${done ? ' disabled' : ''}>${done ? 'Desafio jogado' : 'Aceitar desafio'}</button>`));
     const b = el.querySelector('.acc');
     if (b && !done) b.onclick = () => Games.accept({ game: m.game, seed: m.seed, target: m.score, ref: m.id }, gameCtx(c));
@@ -631,9 +648,9 @@ $('#recOk').onclick = () => { if (REC) { REC.send = true; REC.rec.stop(); } };
 
 /* jogos */
 function gameCtx(c) {
-  if (c.group) return { peer: c.name };
+  if (c.group) return { peer: dn(c) };
   return {
-    peer: c.name,
+    peer: dn(c),
     sendDuel: (game, score, seed) => sendLocal(c, { t: 'duel', game, seed, score }),
     finishDuel: (ch, score) => sendLocal(c, { t: 'duelres', game: ch.game, ref: ch.ref, score }),
   };
@@ -655,7 +672,7 @@ function startRing(incoming) {
 }
 function stopRing() { if (RING) { clearInterval(RING.t); RING.ac.close().catch(() => {}); RING = null; } try { navigator.vibrate && navigator.vibrate(0); } catch {} }
 function showCall(c, state, incoming) {
-  $('#call').hidden = false; $('#callName').textContent = c.name;
+  $('#call').hidden = false; $('#callName').textContent = dn(c);
   $('#callAv').innerHTML = avInner(c); $('#callAv').style.background = color(c.id);
   $('#callState').textContent = state; $('#cIn').hidden = !incoming; $('#cOn').hidden = incoming;
   $('#cCam').hidden = !(CALL && CALL.video); $('#cMute').classList.remove('off'); $('#cCam').classList.remove('off');
@@ -687,7 +704,7 @@ const getMedia = video => navigator.mediaDevices.getUserMedia({ audio: { echoCan
 function showLocal(stream, video) { const v = $('#vLocal'); v.srcObject = stream; v.classList.toggle('on', !!video); }
 async function sendSignal(c, body, own) {
   const full = stampBody(c, { id: crypto.randomUUID(), ...body });
-  const targets = own ? (await devicesOf(ME.username, true)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev) : await recipients(c, { own: false });
+  const targets = own ? (await devicesById(ME.uid, true)).filter(d => d.device_id !== K.dev) : await recipients(c, { own: false });
   await deliver(targets, full);
 }
 async function addCallLog(c, text) { const cc = (await get('contacts', c.id)) || c; await addSys(cc, text, Date.now(), 'calllog'); }
@@ -736,7 +753,7 @@ async function onCallSignal(b, mine) {
     if (!(await get('contacts', c.id))) await put('contacts', c);
     const C = CALL = { id: b.cid, chat: c, role: 'in', video: !!b.video, offer: b.sdp };
     showCall(c, b.video ? 'Videochamada recebida' : 'Ligação recebida', true); startRing(true);
-    notify(c.name, b.video ? '📹 Videochamada' : '📞 Ligação');
+    notify(dn(c), b.video ? '📹 Videochamada' : '📞 Ligação');
     C.timeout = setTimeout(() => { if (CALL === C && !C.accepted) { logCall(C, 'Chamada perdida'); cleanupCall(); } }, 45000);
   } else if (b.t === 'callans') {
     const C = CALL; if (!C || C.id !== b.cid || C.role !== 'out' || C.answered) return;
@@ -790,15 +807,15 @@ async function contactByName(u) {
 }
 $('#bNew').onclick = () => {
   const d = dialog(`<div class="tabs"><button data-t="p" aria-selected="true">Conversa</button><button data-t="g" aria-selected="false">Novo grupo</button></div>
-  <form id="fP"><label class="field"><span>Nome de usuário da pessoa</span><input class="inp" name="u" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Abrir conversa</button></div></form>
+  <form id="fP"><label class="field"><span>Nome da pessoa no Bag3r</span><input class="inp" name="u" autocomplete="off" placeholder="Ex.: Jó"></label><label class="field"><span>Salvar como (opcional, só você vê)</span><input class="inp" name="al" autocomplete="off" maxlength="40" placeholder="Ex.: Jó pedreiro"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Abrir conversa</button></div></form>
   <form id="fG" hidden><label class="field"><span>Nome do grupo</span><input class="inp" name="n" maxlength="40"></label><span class="small">Participantes</span><div class="mlist" id="gl"></div>
   <label class="field"><span>Adicionar mais alguém pelo nome de usuário (separe por vírgula)</span><input class="inp" name="x" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Criar grupo</button></div></form>`);
   d.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const g = b.dataset.t === 'g'; d.querySelector('#fP').hidden = g; d.querySelector('#fG').hidden = !g; d.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-selected', x === b)); });
-  all('contacts').then(cs => { const pp = cs.filter(c => !c.group && !c.blocked); d.querySelector('#gl').innerHTML = pp.length ? pp.map(c => `<label><input type="checkbox" value="${esc(c.id)}"> ${esc(c.name)}</label>`).join('') : '<span class="small">Você ainda não tem conversas. Digite os nomes abaixo.</span>'; });
+  all('contacts').then(cs => { const pp = cs.filter(c => !c.group && !c.blocked); d.querySelector('#gl').innerHTML = pp.length ? pp.map(c => `<label><input type="checkbox" value="${esc(c.id)}"> ${esc(dn(c))}</label>`).join('') : '<span class="small">Você ainda não tem conversas. Digite os nomes abaixo.</span>'; });
   d.querySelector('#fP').onsubmit = async e => {
     e.preventDefault(); const u = e.target.u.value.trim(), er = e.target.querySelector('.erro');
     if (!u) return; if (u.toLowerCase() === ME.username.toLowerCase()) { er.textContent = 'Esse é você.'; return; }
-    try { const c = await contactByName(u); if (!c) { er.textContent = 'Não encontrei ninguém com esse nome.'; return; } d.remove(); await renderList(); openChat(c.id); }
+    try { const c = await contactByName(u); if (!c) { er.textContent = 'Não encontrei ninguém com esse nome.'; return; } const al = e.target.al.value.trim(); if (al && al !== c.name) { c.alias = al.slice(0, 40); await put('contacts', c); } d.remove(); await renderList(); openChat(c.id); }
     catch { er.textContent = 'Sem conexão com o servidor.'; }
   };
   d.querySelector('#fG').onsubmit = async e => {
@@ -821,15 +838,16 @@ $('#bNew').onclick = () => {
 
 $('#bMenu').onclick = async () => {
   const c = await get('contacts', CUR); if (!c) return;
-  const d = dialog(`<h3>${esc(c.name)}</h3><div class="menu1">
-    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(c.name)}</button>`}
+  const d = dialog(`<h3>${esc(dn(c))}</h3>${!c.group && c.alias ? `<p class="small" style="margin:-6px 0 10px">Nome no Bag3r: ${esc(c.name)}</p>` : ''}<div class="menu1">
+    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="alias">Salvar como…</button><button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(dn(c))}</button>`}
     <button data-a="clr" class="perigo">Apagar conversa</button>
     ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
     <button data-x>Fechar</button></div>`);
   d.onclick = async e => {
     const a = e.target.dataset.a; if (!a) return; d.remove();
     if (a === 'blk') setBlocked(c.id, !c.blocked);
-    if (a === 'mem') dialog(`<h3>Participantes</h3><div class="mlist">${(c.members || []).map(m => `<label>${esc(m.id === ME.uid ? 'Você' : m.name)}${m.id === c.owner ? ' <span class="small">(criou o grupo)</span>' : ''}</label>`).join('')}</div><div class="row"><button class="btn" data-x>Fechar</button></div>`);
+    if (a === 'alias') aliasDialog(c);
+    if (a === 'mem') dialog(`<h3>Participantes</h3><div class="mlist">${(c.members || []).map(m => `<label>${esc(m.id === ME.uid ? 'Você' : (ALIAS.get(m.id) || m.name))}${m.id === c.owner ? ' <span class="small">(criou o grupo)</span>' : ''}</label>`).join('')}</div><div class="row"><button class="btn" data-x>Fechar</button></div>`);
     if (a === 'add') addMembers(c);
     if (a === 'ren') renameGroup(c);
     if (a === 'rem') removeMember(c);
@@ -847,7 +865,7 @@ function confirmDlg(q, ok) {
 }
 async function setBlocked(id, on) {
   const c = await get('contacts', id); if (!c) return;
-  c.blocked = on; await put('contacts', c); toast(on ? `${c.name} foi bloqueado.` : `${c.name} foi desbloqueado.`);
+  c.blocked = on; await put('contacts', c); toast(on ? `${dn(c)} foi bloqueado.` : `${dn(c)} foi desbloqueado.`);
   renderList(); if (CUR === id) headerFor(c);
 }
 async function groupChange(c, text) {
@@ -856,7 +874,7 @@ async function groupChange(c, text) {
 }
 async function addMembers(c) {
   const cs = (await all('contacts')).filter(x => !x.group && !x.blocked && !(c.members || []).some(m => m.id === x.id));
-  const d = dialog(`<h3>Adicionar pessoas</h3><form><div class="mlist">${cs.map(x => `<label><input type="checkbox" value="${esc(x.id)}"> ${esc(x.name)}</label>`).join('') || '<span class="small">Nenhum contato fora do grupo.</span>'}</div>
+  const d = dialog(`<h3>Adicionar pessoas</h3><form><div class="mlist">${cs.map(x => `<label><input type="checkbox" value="${esc(x.id)}"> ${esc(dn(x))}</label>`).join('') || '<span class="small">Nenhum contato fora do grupo.</span>'}</div>
     <label class="field"><span>Ou digite nomes de usuário (separe por vírgula)</span><input class="inp" name="x" autocomplete="off"></label><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Adicionar</button></div></form>`);
   d.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const er = e.target.querySelector('.erro'), add = [];
@@ -879,15 +897,17 @@ $('#bCfg').onclick = async () => {
   const d = dialog(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px"><div class="av big" style="background:${color(ME.uid)}">${av ? `<img src="${esc(av.data)}" alt="">` : esc(initial(ME.username))}</div><div><b style="font-size:18px">${esc(ME.username)}</b><p class="small" style="margin:2px 0 0">${ME.admin ? 'Administrador · ' : ''}Bag3r ${VERSAO}</p></div></div>
   <div class="menu1" style="margin-top:12px">
   <button data-a="foto">Foto de perfil</button>
+  <button data-a="nome">Mudar meu nome</button>
   <button data-a="senha">Trocar minha senha</button>
   ${DESKTOP ? '' : '<button data-a="push">Ativar avisos de mensagem</button>'}
   <button data-a="sync">Trazer conversas de outro aparelho</button>
-  ${ME.admin ? '<button data-a="inv">Convites</button><button data-a="reset">Redefinir a senha de alguém</button>' : ''}
+  ${ME.admin ? '<button data-a="inv">Convites</button><button data-a="reset">Redefinir a senha de alguém</button><button data-a="nomeadm">Mudar o nome de alguém</button>' : ''}
+  <button data-a="regras">Regras do Bag3r</button>
   <button data-a="bk">Fazer backup cifrado</button>
   <button data-a="rs">Restaurar backup</button>
   <button data-a="out" class="perigo">Sair desta conta</button>
   <button data-x>Fechar</button></div><input type="file" id="avIn" accept="image/*" hidden>`);
-  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
+  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, nome: () => renameDialog(false), nomeadm: () => renameDialog(true), regras: () => showRules(false), sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
   d.querySelector('#avIn').onchange = async e => { const f = e.target.files[0]; d.remove(); if (f) setAvatar(f); };
 };
 async function setAvatar(file) {
@@ -978,7 +998,7 @@ $('#fSend').addEventListener('submit', () => { TY = 0; });
 const RQ = new Map(); let RT = null, RS = null;
 const renderSoon = () => { clearTimeout(RS); RS = setTimeout(renderMsgs, 120); };
 function queueRcpt(to, name, k, id) {
-  if (!to || !name) return;
+  if (!to) return;
   const key = to + '|' + k, e = RQ.get(key) || { to, name, k, refs: [] };
   e.refs.push(id); RQ.set(key, e); clearTimeout(RT); RT = setTimeout(flushRcpt, 700);
 }
@@ -987,7 +1007,7 @@ async function flushRcpt() {
   for (const e of items) {
     try {
       const c = await get('contacts', e.to); if (c && c.blocked) continue;
-      const targets = (await devicesOf(e.name)).filter(d => d.user_id === e.to);
+      const targets = await devicesById(e.to);
       for (let i = 0; i < e.refs.length; i += 300) await deliver(targets, stampBody({ id: e.to, name: e.name }, { id: crypto.randomUUID(), t: 'rcpt', k: e.k, refs: e.refs.slice(i, i + 300) }));
     } catch {}
   }
@@ -1070,7 +1090,7 @@ async function importData(data) {
   if (data.avatar && !(await get('kv', 'avatar'))) await put('kv', data.avatar, 'avatar');
   renderList(); if (CUR) renderMsgs();
 }
-const myOtherDevices = async () => (await devicesOf(ME.username, true)).filter(d => d.user_id === ME.uid && d.device_id !== K.dev);
+const myOtherDevices = async () => (await devicesById(ME.uid, true)).filter(d => d.device_id !== K.dev);
 async function requestSync() {
   const targets = await myOtherDevices();
   if (!targets.length) { toast('Não há outro aparelho seu conectado ao Bag3r.'); return; }
@@ -1125,13 +1145,13 @@ async function sendSync(dev) {
 /* remover alguém do grupo (só quem criou) */
 function removeMember(c) {
   const others = (c.members || []).filter(m => m.id !== ME.uid);
-  const d = dialog(`<h3>Remover do grupo</h3><div class="menu1">${others.map(m => `<button data-id="${esc(m.id)}" class="perigo">${esc(m.name)}</button>`).join('') || '<span class="small">Não há outras pessoas no grupo.</span>'}<button data-x>Cancelar</button></div>`);
+  const d = dialog(`<h3>Remover do grupo</h3><div class="menu1">${others.map(m => `<button data-id="${esc(m.id)}" class="perigo">${esc(ALIAS.get(m.id) || m.name)}</button>`).join('') || '<span class="small">Não há outras pessoas no grupo.</span>'}<button data-x>Cancelar</button></div>`);
   d.onclick = e => {
     const id = e.target.dataset.id; if (!id) return; d.remove();
     const x = others.find(m => m.id === id); if (!x) return;
     confirmDlg(`Remover ${x.name} do grupo?`, async () => {
       c.members = c.members.filter(m => m.id !== id);
-      try { const t = (await devicesOf(x.name, true)).filter(dv => dv.user_id === x.id); await deliver(t, stampBody({ id: x.id, name: x.name }, { id: crypto.randomUUID(), t: 'gkick', gid: c.id, gname: c.name })); } catch {}
+      try { const t = await devicesById(x.id, true); await deliver(t, stampBody({ id: x.id, name: x.name }, { id: crypto.randomUUID(), t: 'gkick', gid: c.id, gname: c.name })); } catch {}
       await groupChange(c, `${ME.username} removeu ${x.name}`);
     });
   };
@@ -1152,7 +1172,7 @@ function snip(t, q) { const i = t.toLowerCase().indexOf(q); const a = Math.max(0
 async function doSearch() {
   const q = $('#q').value.trim().toLowerCase(); if (!q) return renderList();
   const cs = await all('contacts'), byId = new Map(cs.map(c => [c.id, c]));
-  const chats = cs.filter(c => c.name.toLowerCase().includes(q));
+  const chats = cs.filter(c => (c.name + ' ' + (c.alias || '')).toLowerCase().includes(q));
   const ms = q.length < 2 ? [] : (await all('msgs')).filter(m => !m.deleted && m.text && m.t !== 'sys' && m.text.toLowerCase().includes(q)).sort((a, b) => b.ts - a.ts).slice(0, 60);
   $('#chats').innerHTML = (chats.length ? '<div class="sec">Conversas</div>' + chats.map(ciHtml).join('') : '') +
     (ms.length ? '<div class="sec">Mensagens</div>' + ms.map(m => { const c = byId.get(m.chat) || { id: m.chat, name: '?' }; return `<button class="ci" data-id="${esc(c.id)}" data-m="${esc(m.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(c.name)} <span class="small">· ${esc(dayLabel(m.ts))}</span></b><small>${esc(snip(m.text, q))}</small></div></button>`; }).join('') : '') ||
@@ -1164,6 +1184,7 @@ async function afterLogin() {
   closePushNotes();
   if (!DESKTOP && 'Notification' in window && Notification.permission === 'granted') setupPush(false);
   setTimeout(offerSync, 1500);
+  checkRules();
 }
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !ME) return;
@@ -1260,7 +1281,7 @@ function sendLocation(c) {
   navigator.geolocation.getCurrentPosition(p => {
     const loc = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
     $('#toast').hidden = true;
-    const d = dialog(`<h3>Enviar localização</h3><div id="pv"></div><p class="small">Sua localização atual${loc.acc ? `, com precisão de uns ${loc.acc} m` : ''}. Ela vai criptografada, só para ${esc(c.name)}.</p><div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="ok">Enviar</button></div>`);
+    const d = dialog(`<h3>Enviar localização</h3><div id="pv"></div><p class="small">Sua localização atual${loc.acc ? `, com precisão de uns ${loc.acc} m` : ''}. Ela vai criptografada, só para ${esc(dn(c))}.</p><div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="ok">Enviar</button></div>`);
     d.querySelector('#pv').appendChild(locCard(loc));
     d.querySelector('#ok').onclick = () => { d.remove(); sendLocal(c, { t: 'loc', loc, reply: takeReply() }); };
   }, e => toast(e.code === 1 ? 'Permita o acesso à localização para enviar.' : 'Não consegui pegar a localização. Tente de novo.'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
@@ -1321,9 +1342,107 @@ async function onVote(b) {
   if (CUR === m.chat) renderSoon();
 }
 function showVotes(m, c) {
-  const names = new Map((c.members || []).map(x => [x.id, x.name])); names.set(c.id, c.name); names.set(ME.uid, 'Você');
+  const names = new Map((c.members || []).map(x => [x.id, ALIAS.get(x.id) || x.name])); names.set(c.id, dn(c)); names.set(ME.uid, 'Você');
   const votes = m.votes || {};
   dialog(`<h3>${esc(m.poll.q)}</h3>${m.poll.opts.map((o, i) => { const who = Object.entries(votes).filter(([, v]) => Array.isArray(v) && v.includes(i)).map(([u]) => names.get(u) || '?'); return `<p style="margin:8px 0 2px"><b>${esc(o)}</b> <span class="small">(${who.length})</span></p><p class="small" style="margin:0">${who.length ? who.map(esc).join(', ') : 'ninguém'}</p>`; }).join('')}<div class="row"><button class="btn" data-x>Fechar</button></div>`);
+}
+
+/* ---------- 6.4: nomes, apelidos e regras ---------- */
+const NOME_RE = /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9 .'-]{1,24}$/;
+const normNome = u => String(u || '').trim().replace(/\s+/g, ' ');
+const REGRAS = [
+  ['Use seu nome real', 'Só o primeiro nome, sem sobrenome. Ex.: "Jó".'],
+  ['Sobrenome só se precisar', 'Se já existir alguém com o seu nome, aí sim acrescente o sobrenome. Ex.: "Jó Silva".'],
+  ['Respeito sempre', 'Nada de ofensas, ameaças ou conteúdo que constranja alguém.'],
+  ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
+];
+const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
+async function showRules(primeira) {
+  const d = dialog(`<h3>Regras do Bag3r</h3>${regrasHtml()}<div class="row"><button class="btn" id="ok">${primeira ? 'Li e concordo' : 'Fechar'}</button></div>`);
+  d.querySelector('#ok').onclick = async () => { d.remove(); if (primeira) await put('kv', { em: Date.now() }, 'regras'); };
+}
+async function checkRules() { if (!(await get('kv', 'regras'))) showRules(true); }
+
+function aliasDialog(c) {
+  const d = dialog(`<h3>Salvar como</h3><p class="small" style="margin-top:-6px">Só você vê esse nome. No Bag3r, a pessoa se chama <b>${esc(c.name)}</b>.</p>
+    <form><input class="inp" name="a" maxlength="40" placeholder="Ex.: ${esc(c.name)} pedreiro" value="${esc(c.alias || '')}"><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const v = e.target.a.value.trim().slice(0, 40);
+    const x = await get('contacts', c.id); if (!x) return;
+    if (v && v !== x.name) x.alias = v; else delete x.alias;
+    await put('contacts', x); d.remove(); toast(v ? `Salvo como ${v}.` : 'Apelido removido.');
+    renderList(); if (CUR === x.id) { headerFor(x); renderMsgs(); }
+  };
+}
+
+async function callRename(body) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(SB_URL + '/functions/v1/renomear', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_KEY, Authorization: 'Bearer ' + (data.session && data.session.access_token) }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error({ nome_invalido: ERR.nome_invalido, nome_em_uso: ERR.nome_em_uso, nao_encontrado: 'Não encontrei ninguém com esse nome.', apenas_admin: 'Só o administrador pode fazer isso.' }[j.erro] || 'Não consegui trocar o nome.');
+  return j;
+}
+function renameDialog(adm) {
+  const d = dialog(`<h3>${adm ? 'Mudar o nome de alguém' : 'Mudar meu nome'}</h3>
+    <p class="small" style="margin-top:-6px">${adm ? 'A pessoa passa a entrar no Bag3r com o nome novo. Avise a ela.' : 'Você passa a entrar no Bag3r com o nome novo. Lembre: nome real, sem sobrenome (só se já existir alguém com o mesmo nome).'}</p>
+    <form>${adm ? '<label class="field"><span>Nome atual da pessoa</span><input class="inp" name="atual" required autocomplete="off"></label>' : ''}
+    <label class="field"><span>Nome novo</span><input class="inp" name="novo" required maxlength="25" autocomplete="off" value="${adm ? '' : esc(ME.username)}"></label>
+    <div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = d.querySelector('.erro'), novo = normNome(e.target.novo.value);
+    if (!NOME_RE.test(novo)) { er.textContent = ERR.nome_invalido; return; }
+    try {
+      if (!adm) {
+        await callRename({ novo });
+        await applyMyName(novo); d.remove();
+        dialog(`<h3>Nome trocado</h3><p>Agora você é <b>${esc(novo)}</b>. Da próxima vez, entre com esse nome.</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+      } else {
+        const atual = normNome(e.target.atual.value);
+        const j = await callRename({ atual, novo });
+        try { await deliver(await devicesById(j.uid, true), stampBody({ id: j.uid, name: '' }, { id: crypto.randomUUID(), t: 'adminrename', newName: novo })); } catch {}
+        const c = await get('contacts', j.uid); if (c) { c.name = novo; await put('contacts', c); renderList(); }
+        d.remove();
+        dialog(`<h3>Nome trocado</h3><p><b>${esc(atual)}</b> agora é <b>${esc(novo)}</b>. Avise a pessoa: o login dela passa a ser com o nome <b>${esc(novo)}</b> (a senha continua a mesma).</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+      }
+    } catch (x) { er.textContent = x.message; }
+  };
+}
+async function applyMyName(novo) {
+  ME.username = novo; await put('kv', { username: novo }, 'me');
+  DEVID.delete(ME.uid);
+  await broadcastRename(novo);
+}
+async function broadcastRename(novo) {
+  const uids = new Set();
+  for (const c of await all('contacts')) { if (c.group) (c.members || []).forEach(m => uids.add(m.id)); else uids.add(c.id); }
+  uids.delete(ME.uid);
+  for (const uid of uids) {
+    try { await deliver(await devicesById(uid), stampBody({ id: uid, name: '' }, { id: crypto.randomUUID(), t: 'rename', newName: novo })); } catch {}
+  }
+  try { await deliver(await myOtherDevices(), stampBody({ id: ME.uid, name: ME.username }, { id: crypto.randomUUID(), t: 'rename', newName: novo })); } catch {}
+}
+async function onRename(b, mine) {
+  const novo = normNome(b.newName).slice(0, 25); if (!NOME_RE.test(novo)) return;
+  if (mine) { ME.username = novo; await put('kv', { username: novo }, 'me'); return; }
+  for (const c of await all('contacts')) {
+    if (!c.group && c.id === b.from && c.name !== novo) {
+      const antes = c.alias || c.name; c.name = novo; await put('contacts', c);
+      await addSys(c, `${antes} agora se chama ${novo}`, b.ts);
+    } else if (c.group && (c.members || []).some(m => m.id === b.from)) {
+      c.members = c.members.map(m => m.id === b.from ? { ...m, name: novo } : m); await put('contacts', c);
+    }
+  }
+  renderList(); if (CUR) { const c = await get('contacts', CUR); if (c) headerFor(c); renderMsgs(); }
+}
+async function onAdminRename(b) {
+  const novo = normNome(b.newName).slice(0, 25); if (!NOME_RE.test(novo)) return;
+  try {
+    const { data: email } = await sb.rpc('bag3r_email', { p_username: novo });
+    const { data } = await sb.auth.getUser();
+    if (!data || !data.user || !email || data.user.email !== email) return; // só aceita se o servidor confirma
+  } catch { return; }
+  await applyMyName(novo);
+  dialog(`<h3>Seu nome mudou</h3><p>O administrador mudou seu nome no Bag3r para <b>${esc(novo)}</b>. Da próxima vez, entre com esse nome (a senha continua a mesma).</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
 }
 
 /* ---------- convites (administrador) ---------- */
@@ -1432,6 +1551,7 @@ setInterval(() => { if (ME) fetchInbox(); }, 60000);
 setInterval(async () => { if (ME && CUR && !document.hidden) loadPresence(await get('contacts', CUR)); }, 30000);
 
 /* ---------- início ---------- */
+$('#regList').innerHTML = regrasHtml();
 (async () => {
   try {
     const { data } = await sb.auth.getSession();
