@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.0';
+const VERSAO = '7.6.1';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -251,6 +251,7 @@ async function ingest(b) {
   if (b.t === 'syncreq' || b.t === 'syncpart') return mine ? onSync(b) : undefined;
   if (b.t === 'gkick') return onKick(b, mine);
   if (b.t === 'relatorio') return onRelatorio(b, mine);
+  if (b.t === 'escondida') return mine && typeof b.msg === 'string' ? esconderAqui(b.msg) : undefined;
   let chatId, c;
   if (b.group && typeof b.group.id === 'string') {
     chatId = b.group.id; c = await get('contacts', chatId);
@@ -284,6 +285,7 @@ async function ingest(b) {
     const f = FILTRO(m.text + ' ' + (m.poll ? JSON.stringify(m.poll) : ''));
     if (f.sexual || f.ofensa) { m.filtro = f.sexual ? 'sexual' : 'ofensa'; if (f.sexual && m.from) avisarFiltro('sexual', m.from); }
   }
+  if (!mine) { const l = (await get('kv', 'escondidas')) || []; if (l.includes(m.id)) { m.denunciada = true; if (m.media && m.media.blob && m.t !== 'sticker') { try { await delKey('blobs', m.media.blob); } catch {} m.media = { ...m.media, blob: null }; } } }
   await put('msgs', m);
   if (!mine && b.t !== 'gsys') queueRcpt(b.from, m.fromName, 'd', m.id);
   c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c);
@@ -632,8 +634,26 @@ function denunciar(m, c) {
     if (m.media && m.media.blob && m.t !== 'sticker') { try { await delKey('blobs', m.media.blob); } catch {} m.media = { ...m.media, blob: null }; }
     m.denunciada = true; await put('msgs', m);
     if (CUR === c.id) renderMsgs();
+    meusAparelhos({ t: 'escondida', msg: m.id }); // os outros aparelhos da mesma conta também escondem
     toast('Mensagem escondida. Os responsáveis foram avisados.', 4500);
   };
+}
+
+// Avisa (cifrado) só os outros aparelhos desta mesma conta.
+async function meusAparelhos(body) {
+  try {
+    const ds = (await devicesById(ME.uid, true)).filter(d => d.device_id !== K.dev);
+    if (ds.length) await deliver(ds, { id: crypto.randomUUID(), ...body, from: ME.uid, name: ME.username, ts: Date.now() });
+  } catch (e) { console.warn('aviso aos meus aparelhos', e); }
+}
+async function esconderAqui(id) {
+  const m = await get('msgs', id);
+  if (!m) { const l = (await get('kv', 'escondidas')) || []; if (!l.includes(id)) { l.push(id); await put('kv', l.slice(-500), 'escondidas'); } return; }
+  if (m.denunciada) return;
+  if (m.media && m.media.blob && m.t !== 'sticker') { try { await delKey('blobs', m.media.blob); } catch {} m.media = { ...m.media, blob: null }; }
+  m.denunciada = true; await put('msgs', m);
+  const c = await get('contacts', m.chat); if (c && c.preview) { c.preview = preview(m, c); await put('contacts', c); renderList(); }
+  if (CUR === m.chat) renderMsgs();
 }
 
 /* responder */
@@ -659,12 +679,20 @@ const FILTRO = (() => {
     return ' ' + tk.map(w => (SIN[w] || w)).join(' ').split(' ').map(w => w.replace(/(.)\1+/g, '$1')).join(' ') + ' ';
   };
   const L = l => l.map(norm).map(x => x.trim());
-  const OFENSA = L(['idiota', 'imbecil', 'burro', 'burra', 'retardado', 'retardada', 'otario', 'otaria', 'babaca', 'trouxa', 'nojento', 'nojenta', 'porra', 'caralho', 'merda', 'bosta', 'puta', 'puto', 'viado', 'viadinho', 'bicha', 'sapatao', 'vagabundo', 'vagabunda', 'piranha', 'vadia', 'arrombado', 'arrombada', 'cuzao', 'cu', 'filho da puta', 'vai se foder', 'vai se fuder', 'foda se', 'fodase', 'foder', 'fuder', 'fodido', 'fodida', 'desgracado', 'desgracada', 'corno', 'mongol', 'mongoloide', 'aleijado', 'escroto', 'escrota', 'canalha', 'cretino', 'cretina', 'lixo humano', 'seu lixo', 'sua lixo', 'voce e um lixo', 'voce e uma lixo', 'seu feio', 'sua feia', 'seu gordo', 'sua gorda', 'baleia', 'seu macaco', 'sua macaca', 'pau no cu', 'tomar no cu', 'puta que pariu', 'ninguem gosta de voce', 'ninguem te ama', 'ninguem te suporta', 'todo mundo te odeia', 'te odeio', 'odeio voce', 'vou te bater', 'vou te socar', 'vou te espancar', 'te pego na saida', 'vou te pegar na saida', 'vou espalhar', 'vou contar pra todo mundo', 'vou postar sua foto', 'vai se matar', 'se mata logo', 'morre logo', 'tomara que voce morra', 'some daqui', 'ninguem quer voce']);
+  const OFENSA = L(['idiota', 'imbecil', 'burro', 'burra', 'retardado', 'retardada', 'otario', 'otaria', 'babaca', 'trouxa', 'nojento', 'nojenta', 'porra', 'caralho', 'merda', 'bosta', 'puta', 'puto', 'viado', 'viadinho', 'bicha', 'sapatao', 'vagabundo', 'vagabunda', 'piranha', 'vadia', 'arrombado', 'arrombada', 'cuzao', 'cu', 'filho da puta', 'vai se foder', 'vai se fuder', 'foda se', 'fodase', 'foder', 'fuder', 'fodido', 'fodida', 'desgracado', 'desgracada', 'corno', 'mongol', 'mongoloide', 'aleijado', 'escroto', 'escrota', 'canalha', 'cretino', 'cretina', 'lixo humano', 'seu lixo', 'sua lixo', 'voce e um lixo', 'voce e uma lixo', 'seu feio', 'sua feia', 'seu gordo', 'sua gorda', 'baleia', 'seu macaco', 'sua macaca', 'pau no cu', 'tomar no cu', 'puta que pariu', 'ninguem gosta de voce', 'ninguem te ama', 'ninguem te suporta', 'todo mundo te odeia', 'te odeio', 'odeio voce', 'vou te bater', 'vou te socar', 'vou te espancar', 'te pego na saida', 'vou te pegar na saida', 'vou espalhar', 'vou contar pra todo mundo', 'vou postar sua foto', 'vai se matar', 'se mata logo', 'morre logo', 'tomara que voce morra', 'some daqui', 'ninguem quer voce',
+    'devia morrer', 'deveria morrer', 'devia se matar', 'deveria se matar', 'merece morrer', 'tinha que morrer', 'quero que voce morra', 'morra', 'morre ai', 'morre voce',
+    'vou te matar', 'vou matar voce', 'te mato', 'vou te esfaquear', 'vou te furar', 'vou te quebrar', 'vou acabar com voce', 'vou acabar contigo',
+    'tomar no', 'tomar na', 'toma no', 'toma na', 'tomar no rabo', 'brioco', 'toba', 'fiofo', 'furico',
+    'foda', 'fode', 'fodeu', 'fude', 'fudeu', 'fudido', 'fudida', 'se fode', 'se fude', 'sifude', 'sifode', 'sefude', 'sefode', 'vai se fode', 'vai se fude', 'nao fode', 'nao enche', 'nao enche o saco',
+    'vadia', 'vadiazinha', 'putinha', 'putinho', 'putaria', 'sua cadela', 'sua galinha', 'sua vaca', 'safada', 'safado', 'seu merda', 'sua merda', 'seu bosta', 'sua bosta']);
+  // começos de palavra que quase sempre são palavrão (pega conjugações e diminutivos: fodendo, idiotinha, merdinha...)
+  const RAIZ = L(['fod', 'fud', 'sifud', 'sifod', 'sefud', 'sefod', 'caralh', 'merd', 'idiot', 'imbecil', 'otari', 'retardad', 'babac', 'vagabund', 'arromb', 'desgrac', 'escrot', 'vadiaz', 'putinh', 'putari', 'cuza', 'arrombad', 'piroc', 'bucet']);
   const SEXUAL = L(['nude', 'nudes', 'manda nude', 'sem roupa', 'peladinha', 'peladinho', 'foto pelada', 'foto pelado', 'foto sem roupa', 'sexo', 'transar', 'punheta', 'buceta', 'piroca', 'porno', 'xvideos', 'tira a roupa', 'tira sua roupa', 'tira a blusa', 'mostra seu corpo', 'mostra o seu corpo', 'mostra o corpo', 'foto do seu corpo', 'nao conta pra ninguem', 'nao conta para ninguem', 'nao fala pra ninguem', 'nao conta pros seus pais', 'nao conta pro seu pai', 'nao conta pra sua mae', 'nao fala pros seus pais', 'nao fala pra sua mae', 'nao fala pro seu pai', 'nosso segredo', 'segredo nosso', 'apaga essa conversa', 'apaga as mensagens', 'apaga tudo depois', 'encontrar escondido', 'vem escondido', 'sem seus pais saberem', 'sem sua mae saber', 'sem seu pai saber']);
   const RISCO = L(['quero morrer', 'queria morrer', 'vou me matar', 'quero me matar', 'me matar', 'nao quero mais viver', 'queria estar morto', 'queria estar morta', 'vou me cortar', 'me cortei', 'me cortar', 'suicidio', 'me suicidar', 'ninguem se importa comigo', 'melhor sem mim', 'sumir pra sempre']);
   const BRINCADEIRA = L(['de rir', 'de tanto rir', 'de vergonha', 'de fome', 'de sono', 'de calor', 'de frio', 'de tedio', 'de saudade', 'no jogo']);
   const tem = (n, l) => l.some(w => n.includes(' ' + w + ' ') || (w.indexOf(' ') < 0 && w.length > 3 && n.includes(' ' + w + 's ')));
-  return t => { const n = norm(t); return { ofensa: tem(n, OFENSA), sexual: tem(n, SEXUAL), risco: tem(n, RISCO) && !tem(n, BRINCADEIRA) }; };
+  const raiz = n => n.split(' ').some(w => w.length > 3 && RAIZ.some(r => w.startsWith(r)));
+  return t => { const n = norm(t); return { ofensa: tem(n, OFENSA) || raiz(n), sexual: tem(n, SEXUAL), risco: tem(n, RISCO) && !tem(n, BRINCADEIRA) }; };
 })();
 const avisarFiltro = (cat, outro) => rpc('bag3r_filtro', outro ? { p_cat: cat, p_recebida: true, p_outro: outro } : { p_cat: cat }).catch(() => {});
 function apoioRisco() {
