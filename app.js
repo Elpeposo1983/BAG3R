@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.3';
+const VERSAO = '7.6.4';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -54,6 +54,14 @@ const get = (n, k) => idb(st(n).get(k));
 const put = (n, v, k) => idb(k === undefined ? st(n, 'readwrite').put(v) : st(n, 'readwrite').put(v, k));
 const all = n => idb(st(n).getAll());
 const byChat = c => idb(st('msgs').index('chat').getAll(c));
+// altera uma mensagem dentro de uma única transação (evita que duas atualizações se apaguem)
+function patchMsg(id, fn) {
+  return new Promise((ok, no) => {
+    const t = DB.transaction('msgs', 'readwrite'), s = t.objectStore('msgs'), r = s.get(id); let out = null;
+    r.onsuccess = () => { const m = r.result; if (m && fn(m) !== false) { s.put(m); out = m; } };
+    t.oncomplete = () => ok(out); t.onerror = () => no(t.error); t.onabort = () => no(t.error);
+  });
+}
 
 /* ---------- criptografia ---------- */
 function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
@@ -394,9 +402,9 @@ async function sendLocal(chat, body, extra) {
   await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = m.ts; c.preview = preview(m, c); await put('contacts', c);
   if (CUR === chat.id) renderMsgs(); renderList();
-  try { await sendBody(c, body); m.status = 'sent'; delete m.out; }
-  catch (e) { m.status = 'failed'; m.out = body; toast(e.message); }
-  await put('msgs', m); if (CUR === chat.id) renderMsgs();
+  let okEnv = true; try { await sendBody(c, body); } catch (e) { okEnv = false; toast(e.message); }
+  m.status = okEnv ? 'sent' : 'failed'; if (okEnv) delete m.out; else m.out = body;
+  await patchMsg(m.id, x => { x.status = m.status; if (okEnv) delete x.out; else x.out = body; }); if (CUR === chat.id) renderMsgs();
 }
 async function shrink(file, max = 1600, square) {
   const bmp = await createImageBitmap(file);
@@ -1625,19 +1633,32 @@ function pollCard(m, c) {
   };
   return d;
 }
+let VOTING = 0;
 async function castVote(m, c, i) {
-  if (c.blocked || c.left) return;
-  const cur = (m.votes && m.votes[ME.uid]) || [];
-  const sel = m.poll.multi ? (cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i].sort((a, b) => a - b)) : (cur.includes(i) ? [] : [i]);
-  m.votes = { ...(m.votes || {}), [ME.uid]: sel }; await put('msgs', m); renderMsgs();
-  try { await sendBody(c, { id: crypto.randomUUID(), t: 'vote', ref: m.id, sel }); } catch (e) { toast(e.message); }
+  if (c.blocked || c.left || Date.now() - VOTING < 400) return;
+  VOTING = Date.now();
+  const ts = Date.now(); let sel = null;
+  // lê o voto gravado agora (não o da tela), para não apagar o voto de outra pessoa que acabou de chegar
+  const fresh = await patchMsg(m.id, x => {
+    if (!x.poll) return false;
+    const cur = (x.votes && x.votes[ME.uid]) || [];
+    sel = x.poll.multi ? (cur.includes(i) ? cur.filter(v => v !== i) : [...cur, i].sort((a, b) => a - b)) : (cur.includes(i) ? [] : [i]);
+    x.votes = { ...(x.votes || {}), [ME.uid]: sel }; x.vts = { ...(x.vts || {}), [ME.uid]: ts };
+  });
+  if (!fresh) return;
+  renderMsgs();
+  try { await sendBody(c, { id: crypto.randomUUID(), t: 'vote', ref: m.id, sel, vts: ts }); } catch (e) { toast(e.message); }
 }
 async function onVote(b) {
   if (typeof b.ref !== 'string' || !Array.isArray(b.sel)) return;
-  const m = await get('msgs', b.ref); if (!m || m.t !== 'poll' || !m.poll) return;
-  const sel = [...new Set(b.sel.filter(i => Number.isInteger(i) && i >= 0 && i < m.poll.opts.length))].slice(0, m.poll.multi ? 12 : 1);
-  m.votes = { ...(m.votes || {}), [b.from]: sel }; await put('msgs', m);
-  if (CUR === m.chat) renderSoon();
+  const ts = +b.vts || +b.ts || Date.now();
+  const m = await patchMsg(b.ref, x => {
+    if (x.t !== 'poll' || !x.poll) return false;
+    if ((x.vts && x.vts[b.from] || 0) > ts) return false; // voto antigo chegando atrasado
+    const sel = [...new Set(b.sel.filter(i => Number.isInteger(i) && i >= 0 && i < x.poll.opts.length))].slice(0, x.poll.multi ? 12 : 1);
+    x.votes = { ...(x.votes || {}), [b.from]: sel }; x.vts = { ...(x.vts || {}), [b.from]: ts };
+  });
+  if (m && CUR === m.chat) renderSoon();
 }
 function showVotes(m, c) {
   const names = new Map((c.members || []).map(x => [x.id, ALIAS.get(x.id) || x.name])); names.set(c.id, dn(c)); names.set(ME.uid, 'Você');
