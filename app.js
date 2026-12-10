@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.1.0';
+const VERSAO = '7.2.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -666,6 +666,14 @@ function startRing(incoming) {
   } catch {}
 }
 function stopRing() { if (RING) { clearInterval(RING.t); RING.ac.close().catch(() => {}); RING = null; } try { navigator.vibrate && navigator.vibrate(0); } catch {} }
+// Marca d'água na videochamada: o navegador não deixa bloquear print de tela,
+// então quem tirar print leva junto o próprio nome, a data e a hora.
+let MARCA_T = null;
+function marcaDagua(on) {
+  const m = $('#marca'); clearInterval(MARCA_T); m.hidden = !on; if (!on) { m.innerHTML = ''; return; }
+  const draw = () => { const t = `Bag3r · ${ME.username} · ${new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}`; m.innerHTML = Array.from({ length: 40 }, () => `<span>${esc(t)}</span>`).join(''); };
+  draw(); MARCA_T = setInterval(draw, 30000);
+}
 function showCall(c, state, incoming) {
   $('#call').hidden = false; $('#callName').textContent = dn(c);
   $('#callAv').innerHTML = avInner(c); $('#callAv').style.background = color(c.id);
@@ -684,7 +692,7 @@ function makePC() {
   const pc = new RTCPeerConnection({ iceServers: ICE_NOW });
   pc.ontrack = e => {
     const s = e.streams[0];
-    if (e.track.kind === 'video') { const v = $('#vRemote'); v.srcObject = s; v.classList.add('on'); $('.cinfo').style.visibility = 'hidden'; }
+    if (e.track.kind === 'video') { const v = $('#vRemote'); v.srcObject = s; v.classList.add('on'); $('.cinfo').style.visibility = 'hidden'; marcaDagua(true); }
     else { $('#aRemote').srcObject = s; $('#aRemote').play().catch(() => {}); }
   };
   pc.onconnectionstatechange = () => {
@@ -710,6 +718,7 @@ function cleanupCall() {
   if (C) { clearTimeout(C.timeout); clearInterval(C.tick); try { C.pc && C.pc.close(); } catch {} if (C.local) C.local.getTracks().forEach(t => t.stop()); }
   for (const v of ['#vRemote', '#vLocal']) { $(v).srcObject = null; $(v).classList.remove('on'); }
   $('#aRemote').srcObject = null; $('.cinfo').style.visibility = ''; $('#call').hidden = true;
+  marcaDagua(false);
 }
 function endCall(msg, tell, why) {
   const C = CALL; if (!C) return;
@@ -733,6 +742,8 @@ async function startCall(video) {
     await pc.setLocalDescription(await pc.createOffer()); await iceDone(pc);
     if (CALL !== C) return;
     await sendSignal(c, { t: 'call', cid: C.id, video: !!video, sdp: pc.localDescription.sdp });
+    // videochamada entre crianças: os responsáveis das duas são avisados
+    if (video && ehCrianca() && !respIds().has(c.id)) rpc('bag3r_chamada_video', { p_outro: c.id }).catch(e => console.warn('aviso de chamada', e));
     if (CALL !== C) return;
     setCallState('Tocando…'); startRing(false);
     C.timeout = setTimeout(() => { if (CALL === C && !C.t0 && !C.answered) endCall('Sem resposta', true); }, 45000);
@@ -1355,6 +1366,7 @@ const REGRAS = [
   ['Respeito sempre', 'Nada de ofensas, ameaças ou conteúdo que constranja alguém.'],
   ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
   ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala e definem horários. Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
+  ['Nada de print nas chamadas', 'Não tire print nem grave as videochamadas. A imagem dos seus amigos é deles. Toda videochamada mostra o seu nome e a hora na tela, e os responsáveis são avisados quando uma videochamada começa.'],
   ['Mensagens não são apagadas', 'No Bag3r ninguém apaga nem muda mensagens, nem as crianças nem os responsáveis: pense antes de enviar.'],
 ];
 const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
@@ -1748,10 +1760,10 @@ async function alertasDialog() {
   let L; try { L = await rpc('bag3r_alertas'); } catch { return; }
   const novos = (L || []).filter(a => !a.lido);
   if (!novos.length) return;
-  if (document.hidden) notify('Bag3r · aviso para responsável', TXT_ALERTA().replace(/&[^;]+;/g, ''));
+  if (document.hidden) notify('Bag3r · aviso para responsável', novos[0].texto || 'Há um aviso novo para você no Bag3r.');
   const d = dialog(`<div id="dAlertas"><h3>📣 Aviso para responsável</h3>
-    ${novos.map(a => `<div class="regbox"><p style="margin:0">${TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
-    <p class="small">O Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela${novos.length > 1 ? 's' : ''}. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>
+    ${novos.map(a => `<div class="regbox"><p style="margin:0">${a.tipo === 'chamada' ? '📹 ' : ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
+    ${novos.some(a => a.tipo !== 'chamada') ? `<p class="small">No “Mostrar pro responsável”, o Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>` : ''}
     <div class="row"><button class="btn" data-x>Entendi</button></div></div>`);
   try { await rpc('bag3r_alertas_lidos'); FAM.alertas = 0; } catch {}
   return d;
@@ -1824,7 +1836,7 @@ async function painelFamilia() {
     <p class="small" style="margin-top:-4px">Você vê com quem seus filhos falam e quando usam o Bag3r. O conteúdo das mensagens continua cifrado: nem você nem o servidor conseguem ler.</p>
     ${pedidos.length ? `<div class="regbox"><b>Pedidos de amizade (${pedidos.length})</b>${pedidos.map(({ f, a }) => `<div class="ped"><p style="margin:0 0 6px"><b>${esc(f.nome)}</b> e <b>${esc(a.nome)}</b> querem ser amigos.<br><span class="small">Pedido por ${esc(a.pedido_por)} · Responsáveis de ${esc(a.nome)}: ${esc((a.responsaveis_do_outro || []).join(', ') || 'nenhum')}${a.ok_outro_lado ? ' · já aprovado do outro lado' : ''}</span></p>
        <div class="row" style="justify-content:flex-start"><button class="btn" data-ap="${esc(f.id)}|${esc(a.id)}">Aprovar</button><button class="btn sec" data-rc="${esc(f.id)}|${esc(a.id)}">Recusar</button></div></div>`).join('')}</div>` : ''}
-    ${alertas.length ? `<details class="regbox"><summary style="cursor:pointer"><b>📣 Avisos de “Mostrar pro responsável” (${alertas.length})</b></summary>${alertas.slice(0, 10).map(a => `<p class="small" style="margin:6px 0 0">${esc(dataHora(a.em))} · ${TXT_ALERTA(a.crianca)}</p>`).join('')}</details>` : ''}
+    ${alertas.length ? `<details class="regbox"><summary style="cursor:pointer"><b>📣 Avisos para responsáveis (${alertas.length})</b></summary>${alertas.slice(0, 15).map(a => `<p class="small" style="margin:6px 0 0">${esc(dataHora(a.em))} · ${a.tipo === 'chamada' ? '📹 ' : ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p>`).join('')}</details>` : ''}
     ${fs.length ? (await Promise.all(fs.map(card))).join('') : '<p class="small">Nenhuma criança ligada a você ainda. Use <b>Convidar meu filho</b> ou <b>Vincular filho</b> abaixo.</p>'}
     <div class="menu1" style="margin-top:12px">
       <button data-g="crianca">Convidar meu filho (código de convite)</button>

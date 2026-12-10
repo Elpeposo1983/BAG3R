@@ -2,6 +2,7 @@
 // O aviso de mensagem vai vazio: o servidor não sabe o conteúdo nem quem mandou.
 // O alerta do "Mostrar pro responsável" e o aviso do relatório do dia levam só {t:'alerta'|'relatorio'}
 // (cifrado para o aparelho), para a notificação mostrar o texto certo. Não dizem quem nem qual conversa.
+// O aviso de videochamada entre crianças leva o texto "<criança> iniciou uma chamada de vídeo com <outra>.".
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -61,7 +62,7 @@ Deno.serve(async (req) => {
   const secret = req.headers.get('x-aviso') ?? '';
   if (!secret) return new Response('nao_autorizado', { status: 401 });
   let body: any; try { body = await req.json(); } catch { return new Response('json', { status: 400 }); }
-  const alerta = body.tipo === 'alerta' || body.tipo === 'relatorio';
+  const alerta = ['alerta', 'relatorio', 'chamada'].includes(body.tipo);
   const alvos = alerta
     ? await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device, p_alerta: true })
     : await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device });
@@ -73,7 +74,7 @@ Deno.serve(async (req) => {
       const headers: Record<string, string> = { TTL: '86400', Urgency: 'high', Authorization: `vapid t=${t}, k=${k}` };
       let corpo: Uint8Array | null = null;
       if (alerta && s.p256dh && s.auth) {
-        corpo = await cifrar(JSON.stringify({ t: body.tipo }), s.p256dh, s.auth);
+        corpo = await cifrar(JSON.stringify({ t: body.tipo, txt: typeof body.texto === 'string' ? body.texto.slice(0, 200) : undefined }), s.p256dh, s.auth);
         headers['Content-Encoding'] = 'aes128gcm'; headers['Content-Type'] = 'application/octet-stream';
       } else headers['Content-Length'] = '0';
       const r = await fetch(s.endpoint, { method: 'POST', headers, body: corpo });

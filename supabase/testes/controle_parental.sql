@@ -135,6 +135,19 @@ select count(*) as antes_rel from net.calls \gset
 select private.relatorio_do_dia() as nrel \gset
 select pg_temp.ok(:nrel >= 1 and (select count(*) from net.calls where body->>'tipo' = 'relatorio') >= 1, 'aviso diário do relatório para responsáveis');
 
+-- videochamada entre crianças (7.2)
+select count(*) as antes_ch from net.calls \gset
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(public.bag3r_chamada_video(:B) = 3, 'videochamada avisa pai, mãe do Lucas e pai do João');
+select pg_temp.ok(public.bag3r_chamada_video(:B) = 0, 'nova tentativa logo depois não repete o aviso');
+select pg_temp.ok(public.bag3r_chamada_video((select id from u where n = 'P')) = 0, 'ligar para o próprio pai não gera aviso');
+reset role;
+select pg_temp.ok((select body->>'texto' from net.calls where body->>'tipo' = 'chamada' order by id desc limit 1) like '% iniciou uma chamada de vídeo com %', 'push da chamada leva o texto');
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+select pg_temp.ok((public.bag3r_alertas()->0->>'tipo') = 'chamada' and (public.bag3r_alertas()->0->>'texto') like '% iniciou uma chamada de vídeo com %', 'pai do João vê o aviso da chamada');
+select pg_temp.ok(not (public.bag3r_alertas()::text like '%acionado_por%'), 'lista não expõe ids internos');
+reset role;
+
 -- horário de uso: bloqueado o dia todo
 insert into public.push_subs(endpoint, device_id) select 'https://push/lucas', id from public.devices where user_id = :A;
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;

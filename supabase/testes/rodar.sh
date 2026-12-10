@@ -8,4 +8,5 @@ $P -c "drop database if exists bag3r_teste" -c "create database bag3r_teste"
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f base_simulada.sql
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261210_controle_parental.sql 2>&1 | grep -v NOTICE || true
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261211_relatorio_alertas.sql 2>&1 | grep -v NOTICE || true
+$P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261212_chamada_video.sql 2>&1 | grep -v NOTICE || true
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f controle_parental.sql 2>&1 | grep -E "ok -|FALHOU|ERROR"
