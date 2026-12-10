@@ -51,7 +51,7 @@ window.BAG3R_TERMOS = (() => {
 <p><b>Não veem:</b> o conteúdo das conversas, a não ser que a própria criança use “Mostrar pro responsável”. Um responsável só tem acesso aos próprios filhos, nunca a outras crianças.</p>
 
 <h3>6. Filtro de conteúdo e avisos de segurança</h3>
-<p>No aparelho da criança, uma lista de palavras barra ofensas, ameaças e conteúdo sexual antes do envio e esconde mensagens assim que chegam. O texto nunca sai do aparelho por causa do filtro: o servidor recebe só o tipo (ofensa, conteúdo sexual ou sinal de tristeza) para avisar os responsáveis daquela criança. O filtro não analisa fotos, vídeos nem áudios, pode errar e não substitui o acompanhamento dos adultos.</p>
+<p>No aparelho da criança, uma lista de palavras barra ofensas, ameaças e conteúdo sexual antes do envio e esconde mensagens assim que chegam. O texto nunca sai do aparelho por causa do filtro: o servidor recebe só o tipo (ofensa, conteúdo sexual ou sinal de tristeza) para avisar os responsáveis daquela criança. O filtro não analisa fotos, vídeos nem áudios, pode errar e não substitui o acompanhamento dos adultos. Na conversa direta entre a criança e um responsável dela o filtro não é aplicado, para que ela possa contar o que aconteceu.</p>
 
 <h3>7. Por que podemos tratar esses dados (bases legais)</h3>
 <ul>

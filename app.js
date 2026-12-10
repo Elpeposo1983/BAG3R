@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.2';
+const VERSAO = '7.6.3';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -281,7 +281,7 @@ async function ingest(b) {
   const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
   Object.assign(m, cleanExtra(b));
   if (['img', 'audio', 'video', 'file'].includes(b.t) || (b.t === 'sticker' && b.media)) m.media = await fetchMedia(b.media, b.t);
-  if (!mine && ehCrianca() && (m.t === 'msg' || m.t === 'poll')) {
+  if (!mine && ehCrianca() && !comMeuResp(chatId) && (m.t === 'msg' || m.t === 'poll')) {
     const f = FILTRO(m.text + ' ' + (m.poll ? JSON.stringify(m.poll) : ''));
     if (f.sexual || f.ofensa) { m.filtro = f.sexual ? 'sexual' : 'ofensa'; if (f.sexual && m.from) avisarFiltro('sexual', m.from); }
   }
@@ -694,6 +694,8 @@ const FILTRO = (() => {
   const raiz = n => n.split(' ').some(w => w.length > 3 && RAIZ.some(r => w.startsWith(r)));
   return t => { const n = norm(t); return { ofensa: tem(n, OFENSA) || raiz(n), sexual: tem(n, SEXUAL), risco: tem(n, RISCO) && !tem(n, BRINCADEIRA) }; };
 })();
+// conversa só entre a criança e um responsável dela: sem filtro (ela precisa poder contar o que aconteceu)
+const comMeuResp = id => ((FAM && FAM.responsaveis) || []).some(r => r.id === id);
 const avisarFiltro = (cat, outro) => rpc('bag3r_filtro', outro ? { p_cat: cat, p_recebida: true, p_outro: outro } : { p_cat: cat }).catch(() => {});
 function apoioRisco() {
   dialog(`<h3>💛 Você não está sozinho</h3><p>Parece que você não está bem. Fale com seu responsável ou com um adulto de confiança. Seus responsáveis vão receber um aviso para conversar com você (eles não veem a mensagem).</p>
@@ -706,7 +708,7 @@ txt.addEventListener('input', () => { txt.style.height = 'auto'; txt.style.heigh
 txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); $('#fSend').requestSubmit(); } });
 $('#fSend').addEventListener('submit', async e => {
   e.preventDefault(); const v = txt.value.trim(); if (!v || !CUR) return;
-  if (ehCrianca()) {
+  if (ehCrianca() && !comMeuResp(CUR)) {
     const f = FILTRO(v);
     if (f.risco) avisarFiltro('risco');
     if (f.ofensa || f.sexual) {
