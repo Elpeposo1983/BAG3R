@@ -1,0 +1,17 @@
+# Pede ao GitHub Pages para montar o site de novo depois de cada mudança na main.
+# (Envios feitos por integrações nem sempre disparam a montagem sozinhos.)
+name: Publicar site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  pages: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pedir nova montagem do site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds"
