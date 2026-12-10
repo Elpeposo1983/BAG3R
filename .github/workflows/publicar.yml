@@ -1,16 +1,23 @@
-# Pede ao GitHub Pages para montar o site de novo depois de cada mudança na main.
-# (Envios feitos por integrações nem sempre disparam a montagem sozinhos.)
+# Publica o site: o GitHub Pages do Bag3r é servido pela branch gh-pages.
+# A cada mudança na main, a gh-pages é avançada até a main (só avança, nunca força),
+# e o Pages monta o site de novo.
 name: Publicar site
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
+  contents: write
   pages: write
 jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Avançar gh-pages até a main
+        run: git push origin HEAD:refs/heads/gh-pages
       - name: Pedir nova montagem do site
         env:
           GH_TOKEN: ${{ github.token }}
