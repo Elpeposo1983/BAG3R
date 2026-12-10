@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.4.0';
+const VERSAO = '7.5.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -279,6 +279,10 @@ async function ingest(b) {
   const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
   Object.assign(m, cleanExtra(b));
   if (['img', 'audio', 'video', 'file'].includes(b.t) || (b.t === 'sticker' && b.media)) m.media = await fetchMedia(b.media, b.t);
+  if (!mine && ehCrianca() && (m.t === 'msg' || m.t === 'poll')) {
+    const f = FILTRO(m.text + ' ' + (m.poll ? JSON.stringify(m.poll) : ''));
+    if (f.sexual || f.ofensa) { m.filtro = f.sexual ? 'sexual' : 'ofensa'; if (f.sexual && m.from) avisarFiltro('sexual', m.from); }
+  }
   await put('msgs', m);
   if (!mine && b.t !== 'gsys') queueRcpt(b.from, m.fromName, 'd', m.id);
   c.last = Math.max(c.last || 0, m.ts); c.preview = preview(m, c);
@@ -310,6 +314,7 @@ async function addSys(c, text, ts, t = 'sys') {
 function preview(m, c, bare) {
   if (m.deleted) return 'Mensagem apagada';
   if (m.denunciada) return 'Mensagem denunciada';
+  if (m.filtro && !m.filtroVer) return '⚠️ Mensagem escondida pelo filtro';
   const who = !bare && m.mine ? 'Você: ' : '';
   if (m.t === 'img') return who + '📷 Foto';
   if (m.t === 'audio') return who + '🎤 Áudio';
@@ -423,6 +428,7 @@ async function sendMedia(chat, blob, t, meta) {
   if (CUR === chat.id) renderMsgs(); renderList();
 }
 async function sendImage(chat, file) {
+  if (!pode('anexos')) { toast(SEM_ANEXO); return; }
   let img; try { img = await shrink(file); } catch { toast('Não consegui abrir essa imagem.'); return; }
   return sendMedia(chat, img.blob, 'img', { w: img.w, h: img.h });
 }
@@ -459,7 +465,7 @@ $('#chats').addEventListener('click', async e => { const b = e.target.closest('.
 function headerFor(c) {
   $('#cName').textContent = dn(c); $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
   $('#chatv .who small').textContent = c.group ? `${(c.members || []).length} participantes` : 'criptografado de ponta a ponta';
-  $('#bVoice').hidden = !!c.group; $('#bVideo').hidden = !!c.group || !pode('camera');
+  $('#bVoice').hidden = !!c.group; $('#bVideo').hidden = !!c.group || !pode('camera'); $('#bMic').hidden = !pode('audio');
   const bb = $('#blockbar');
   if (c.blocked || c.left) {
     bb.hidden = false; $('#fSend').hidden = true; $('#recbar').hidden = true;
@@ -526,6 +532,13 @@ async function msgEl(m, c, byId, answered) {
   if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = ALIAS.get(m.from) || m.fromName || '?'; el.appendChild(w); }
   if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
   if (m.denunciada) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem denunciada e escondida')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
+  if (m.filtro && !m.filtroVer) {
+    el.classList.add('del');
+    el.insertAdjacentHTML('beforeend', `⚠️ Mensagem escondida pelo filtro${m.filtro === 'sexual' ? '<br><span class="small">Conteúdo que não é para crianças. Seus responsáveis foram avisados.</span>' : '<br><span class="small">Pode ter palavras que magoam.</span>'}<div class="row" style="justify-content:flex-start;margin-top:6px">${m.filtro === 'ofensa' ? '<button class="btn sec" data-fv style="min-height:30px">Ver mesmo assim</button>' : ''}<button class="btn sec" data-fd style="min-height:30px">Denunciar</button></div>`);
+    const v = el.querySelector('[data-fv]'); if (v) v.onclick = async e => { e.stopPropagation(); m.filtroVer = true; await put('msgs', m); renderMsgs(); };
+    el.querySelector('[data-fd]').onclick = e => { e.stopPropagation(); denunciar(m, c); };
+    el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el;
+  }
   if (m.reply) {
     const q = document.createElement('div'); q.className = 'q';
     q.innerHTML = `<b>${esc(m.reply.name === ME.username ? 'Você' : m.reply.name)}</b>${esc(m.reply.text)}`;
@@ -541,11 +554,11 @@ async function msgEl(m, c, byId, answered) {
   } else if (m.t === 'img') {
     const img = document.createElement('img'); img.alt = 'Foto'; img.loading = 'lazy';
     if (m.media) { img.src = await blobUrl(m.media.blob); if (m.media.w) { img.width = m.media.w; img.height = m.media.h; img.style.height = 'auto'; } }
-    img.onclick = () => zoom(img.src); el.appendChild(img);
+    img.onclick = () => zoom(img.src); el.appendChild(img); semSalvar(img);
   } else if (m.t === 'audio') {
     const a = document.createElement('audio'); a.controls = true; a.preload = 'metadata';
     if (m.media) a.src = await blobUrl(m.media.blob);
-    el.appendChild(a);
+    el.appendChild(a); semSalvar(a);
     if (m.media && m.media.dur) { const d = document.createElement('span'); d.className = 'small'; d.textContent = '🎤 ' + fmt(m.media.dur); el.appendChild(d); }
   } else if (m.t === 'sticker') {
     if (m.media) { const i = document.createElement('img'); i.alt = 'Figurinha'; i.src = await blobUrl(m.media.blob); el.appendChild(i); }
@@ -556,11 +569,11 @@ async function msgEl(m, c, byId, answered) {
     el.classList.add('pollm'); el.appendChild(pollCard(m, c));
   } else if (m.t === 'video') {
     const v = document.createElement('video'); v.controls = true; v.preload = 'metadata'; v.playsInline = true; v.className = 'vid';
-    if (m.media) v.src = await blobUrl(m.media.blob); el.appendChild(v);
+    if (m.media) v.src = await blobUrl(m.media.blob); el.appendChild(v); semSalvar(v);
   } else if (m.t === 'file') {
     const a = document.createElement('a'); a.className = 'file'; a.download = (m.media && m.media.name) || 'arquivo';
-    if (m.media) a.href = await blobUrl(m.media.blob);
-    a.innerHTML = `<span class="fi">📎</span><span><b>${esc(a.download)}</b><small>${fmtSize(m.media && m.media.size)}</small></span>`;
+    if (m.media && (m.mine || pode('salvar'))) a.href = await blobUrl(m.media.blob);
+    a.innerHTML = `<span class="fi">📎</span><span><b>${esc(a.download)}</b><small>${!m.mine && !pode('salvar') ? 'Baixar arquivos não foi liberado pelo seu responsável.' : fmtSize(m.media && m.media.size)}</small></span>`;
     el.appendChild(a);
   } else {
     el.appendChild(document.createTextNode(m.text));
@@ -572,7 +585,13 @@ async function msgEl(m, c, byId, answered) {
 }
 function jumpTo(id) { const t = $('#msgs').querySelector(`[data-id="${CSS.escape(id)}"]`); if (!t) { toast('Essa mensagem não está mais aqui.'); return; } t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1400); }
 async function retry(m, c) { m.status = 'sending'; await put('msgs', m); renderMsgs(); try { await sendBody(c, m.out); m.status = 'sent'; delete m.out; } catch (e) { m.status = 'failed'; toast(e.message); } await put('msgs', m); renderMsgs(); }
-function zoom(src) { const z = document.createElement('div'); z.id = 'zoom'; z.innerHTML = `<img src="${esc(src)}" alt="">`; z.onclick = () => z.remove(); document.body.appendChild(z); }
+function zoom(src) { const z = document.createElement('div'); z.id = 'zoom'; z.innerHTML = `<img src="${esc(src)}" alt="">`; z.onclick = () => z.remove(); document.body.appendChild(z); semSalvar(z.querySelector('img')); }
+// 7.5: sem a permissão "salvar", fotos, vídeos e áudios não oferecem salvar/baixar (o navegador não deixa bloquear print).
+function semSalvar(el) {
+  if (pode('salvar')) return;
+  el.classList.add('nosave'); el.draggable = false; el.addEventListener('contextmenu', e => e.preventDefault());
+  if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') { el.setAttribute('controlsList', 'nodownload noplaybackrate noremoteplayback'); el.disablePictureInPicture = true; el.disableRemotePlayback = true; }
+}
 
 /* menu da mensagem: segurar (celular) ou botão direito (PC) */
 let LP = null;
@@ -626,23 +645,61 @@ function setReply(m, c) {
 function takeReply() { const r = REPLY; REPLY = null; $('#replybar').hidden = true; return r; }
 $('#rbX').onclick = () => takeReply();
 
+/* 7.5: filtro de conteúdo. Roda só no aparelho da criança, antes de cifrar (ao enviar) e depois de decifrar (ao receber).
+   O texto nunca sai do aparelho por causa do filtro: o servidor recebe só a categoria, para avisar os responsáveis. */
+const FILTRO = (() => {
+  const SIN = { vc: 'voce', ce: 'voce', voc: 'voce', ngm: 'ninguem', vsf: 'vai se foder', tnc: 'tomar no cu', pqp: 'puta que pariu', fdp: 'filho da puta', krl: 'caralho', crl: 'caralho', prr: 'porra', pnc: 'pau no cu', q: 'que', oq: 'o que', pq: 'porque', tb: 'tambem', mt: 'muito', nd: 'nada', td: 'tudo', tds: 'todos', blz: 'beleza', msm: 'mesmo', vdd: 'verdade', cmg: 'comigo' };
+  const LEET = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', 8: 'b', '@': 'a', $: 's', '!': 'i' };
+  const norm = t => {
+    let x = String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[0134578@$!]/g, ch => LEET[ch]).replace(/[^a-z0-9]+/g, ' ').trim();
+    const tk = []; let solta = '';
+    for (const w of x.split(' ')) { if (w.length === 1 && (solta || !'aeo'.includes(w))) { solta += w; continue; } if (solta) { tk.push(solta); solta = ''; } tk.push(w); }
+    if (solta) tk.push(solta);
+    return ' ' + tk.map(w => (SIN[w] || w)).join(' ').split(' ').map(w => w.replace(/(.)\1+/g, '$1')).join(' ') + ' ';
+  };
+  const L = l => l.map(norm).map(x => x.trim());
+  const OFENSA = L(['idiota', 'imbecil', 'burro', 'burra', 'retardado', 'retardada', 'otario', 'otaria', 'babaca', 'trouxa', 'nojento', 'nojenta', 'porra', 'caralho', 'merda', 'bosta', 'puta', 'puto', 'viado', 'viadinho', 'bicha', 'sapatao', 'vagabundo', 'vagabunda', 'piranha', 'vadia', 'arrombado', 'arrombada', 'cuzao', 'cu', 'filho da puta', 'vai se foder', 'vai se fuder', 'foda se', 'fodase', 'foder', 'fuder', 'fodido', 'fodida', 'desgracado', 'desgracada', 'corno', 'mongol', 'mongoloide', 'aleijado', 'escroto', 'escrota', 'canalha', 'cretino', 'cretina', 'lixo humano', 'seu lixo', 'sua lixo', 'voce e um lixo', 'voce e uma lixo', 'seu feio', 'sua feia', 'seu gordo', 'sua gorda', 'baleia', 'seu macaco', 'sua macaca', 'pau no cu', 'tomar no cu', 'puta que pariu', 'ninguem gosta de voce', 'ninguem te ama', 'ninguem te suporta', 'todo mundo te odeia', 'te odeio', 'odeio voce', 'vou te bater', 'vou te socar', 'vou te espancar', 'te pego na saida', 'vou te pegar na saida', 'vou espalhar', 'vou contar pra todo mundo', 'vou postar sua foto', 'vai se matar', 'se mata logo', 'morre logo', 'tomara que voce morra', 'some daqui', 'ninguem quer voce']);
+  const SEXUAL = L(['nude', 'nudes', 'manda nude', 'sem roupa', 'peladinha', 'peladinho', 'foto pelada', 'foto pelado', 'foto sem roupa', 'sexo', 'transar', 'punheta', 'buceta', 'piroca', 'porno', 'xvideos', 'tira a roupa', 'tira sua roupa', 'tira a blusa', 'mostra seu corpo', 'mostra o seu corpo', 'mostra o corpo', 'foto do seu corpo', 'nao conta pra ninguem', 'nao conta para ninguem', 'nao fala pra ninguem', 'nao conta pros seus pais', 'nao conta pro seu pai', 'nao conta pra sua mae', 'nao fala pros seus pais', 'nao fala pra sua mae', 'nao fala pro seu pai', 'nosso segredo', 'segredo nosso', 'apaga essa conversa', 'apaga as mensagens', 'apaga tudo depois', 'encontrar escondido', 'vem escondido', 'sem seus pais saberem', 'sem sua mae saber', 'sem seu pai saber']);
+  const RISCO = L(['quero morrer', 'queria morrer', 'vou me matar', 'quero me matar', 'me matar', 'nao quero mais viver', 'queria estar morto', 'queria estar morta', 'vou me cortar', 'me cortei', 'me cortar', 'suicidio', 'me suicidar', 'ninguem se importa comigo', 'melhor sem mim', 'sumir pra sempre']);
+  const BRINCADEIRA = L(['de rir', 'de tanto rir', 'de vergonha', 'de fome', 'de sono', 'de calor', 'de frio', 'de tedio', 'de saudade', 'no jogo']);
+  const tem = (n, l) => l.some(w => n.includes(' ' + w + ' ') || (w.indexOf(' ') < 0 && w.length > 3 && n.includes(' ' + w + 's ')));
+  return t => { const n = norm(t); return { ofensa: tem(n, OFENSA), sexual: tem(n, SEXUAL), risco: tem(n, RISCO) && !tem(n, BRINCADEIRA) }; };
+})();
+const avisarFiltro = (cat, outro) => rpc('bag3r_filtro', outro ? { p_cat: cat, p_recebida: true, p_outro: outro } : { p_cat: cat }).catch(() => {});
+function apoioRisco() {
+  dialog(`<h3>💛 Você não está sozinho</h3><p>Parece que você não está bem. Fale com seu responsável ou com um adulto de confiança. Seus responsáveis vão receber um aviso para conversar com você (eles não veem a mensagem).</p>
+    <p>Você também pode ligar para o <b>CVV: 188</b>, de graça, a qualquer hora, ou conversar em <b>cvv.org.br</b>.</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+}
+
 /* compor */
 const txt = $('#txt');
 txt.addEventListener('input', () => { txt.style.height = 'auto'; txt.style.height = Math.min(140, txt.scrollHeight) + 'px'; });
 txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); $('#fSend').requestSubmit(); } });
 $('#fSend').addEventListener('submit', async e => {
   e.preventDefault(); const v = txt.value.trim(); if (!v || !CUR) return;
+  if (ehCrianca()) {
+    const f = FILTRO(v);
+    if (f.risco) avisarFiltro('risco');
+    if (f.ofensa || f.sexual) {
+      if (f.sexual) avisarFiltro('sexual'); if (f.ofensa) avisarFiltro('ofensa');
+      dialog(`<h3>🛑 Mensagem não enviada</h3><p>${f.sexual ? 'Essa mensagem tem um conteúdo que não é para o Bag3r.' : 'Essa mensagem tem palavras que podem magoar alguém.'} Que tal escrever de outro jeito?</p><p class="small">Ninguém recebeu. Se isso acontecer várias vezes, seus responsáveis são avisados.</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+      if (f.risco) apoioRisco();
+      return;
+    }
+    if (f.risco) setTimeout(apoioRisco, 400);
+  }
   txt.value = ''; txt.style.height = 'auto';
   const c = await get('contacts', CUR); sendLocal(c, { t: 'msg', text: v.slice(0, 8000), reply: takeReply() });
 });
 $('#bPic').onclick = () => attachMenu();
-$('#fPic').onchange = async e => { const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendFile(c, f); e.target.value = ''; };
-txt.addEventListener('paste', async e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && CUR) { e.preventDefault(); sendImage(await get('contacts', CUR), f); } });
+$('#fPic').onchange = async e => { if (!pode('anexos')) { e.target.value = ''; toast(SEM_ANEXO); return; } const c = await get('contacts', CUR); for (const f of [...e.target.files].slice(0, 10)) await sendFile(c, f); e.target.value = ''; };
+txt.addEventListener('paste', async e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f && CUR) { e.preventDefault(); if (!pode('anexos')) { toast(SEM_ANEXO); return; } sendImage(await get('contacts', CUR), f); } });
 
 /* áudio */
 let REC = null;
 $('#bMic').onclick = async () => {
   if (!CUR || REC) return;
+  if (!pode('audio')) { toast('Gravar áudios não foi liberado pelo seu responsável.'); return; }
   if (!window.MediaRecorder || !navigator.mediaDevices) { toast('Este aparelho não grava áudio pelo navegador.'); return; }
   let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { toast('Permita o uso do microfone para gravar áudio.'); return; }
@@ -878,7 +935,7 @@ $('#bNew').onclick = () => {
 $('#bMenu').onclick = async () => {
   const c = await get('contacts', CUR); if (!c) return;
   const d = dialog(`<h3>${esc(dn(c))}</h3>${!c.group && c.alias ? `<p class="small" style="margin:-6px 0 10px">Nome no Bag3r: ${esc(c.name)}</p>` : ''}<div class="menu1">
-    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="alias">Salvar como…</button><button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(dn(c))}</button>`}
+    ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="alias">Salvar como…</button>${ehCrianca() && c.resp ? '' : `<button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(dn(c))}</button>`}`}
     ${ehCrianca() && !c.resp ? '<button data-a="mostrar">Mostrar esta conversa pro meu responsável</button>' : ''}
     ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
     <button data-x>Fechar</button></div>`);
@@ -904,6 +961,7 @@ function confirmDlg(q, ok) {
 }
 async function setBlocked(id, on) {
   const c = await get('contacts', id); if (!c) return;
+  if (on && ehCrianca() && (c.resp || respIds().has(id))) { toast('Você não pode bloquear seu responsável.'); return; }
   c.blocked = on; await put('contacts', c); toast(on ? `${dn(c)} foi bloqueado.` : `${dn(c)} foi desbloqueado.`);
   renderList(); if (CUR === id) headerFor(c);
 }
@@ -1080,7 +1138,9 @@ async function logout() { try { if (CH) await sb.removeChannel(CH); await sb.aut
 const cleanName = n => String(n || 'arquivo').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120);
 const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : (b / 1048576).toFixed(1).replace('.', ',') + ' MB';
 const MAXB = 25 * 1024 * 1024;
+const SEM_ANEXO = 'Enviar fotos, vídeos e arquivos não foi liberado pelo seu responsável.';
 async function sendFile(chat, f) {
+  if (!pode('anexos')) { toast(SEM_ANEXO); return; }
   if (/^image\/(jpeg|png|webp|heic|heif|bmp)$/.test(f.type)) return sendImage(chat, f);
   if (f.type === 'image/gif' && !pode('figurinhas')) { toast('Seu responsável não liberou o envio de GIFs.'); return; }
   if (f.type === 'image/gif' && f.size <= 8 * 1024 * 1024) { let w = 0, h = 0; try { const bm = await createImageBitmap(f); w = bm.width; h = bm.height; } catch {} return sendMedia(chat, f, 'img', { w, h }); }
@@ -1363,7 +1423,7 @@ function cleanExtra(b) {
 /* menu do clipe */
 function attachMenu() {
   if (!CUR) return;
-  const d = dialog(`<div class="menu1"><button data-a="f">📎 Foto, vídeo ou arquivo</button><button data-a="s">💟 Figurinha</button><button data-a="l">📍 Localização</button><button data-a="p">📊 Enquete</button><button data-x>Cancelar</button></div>`);
+  const d = dialog(`<div class="menu1">${pode('anexos') ? '<button data-a="f">📎 Foto, vídeo ou arquivo</button>' : '<p class="small" style="margin:0 0 6px">Enviar fotos, vídeos e arquivos não foi liberado pelo seu responsável.</p>'}<button data-a="s">💟 Figurinha</button><button data-a="l">📍 Localização</button><button data-a="p">📊 Enquete</button><button data-x>Cancelar</button></div>`);
   d.onclick = async e => {
     const a = e.target.dataset.a; if (!a) return; d.remove();
     if (a === 'f') { $('#fPic').click(); return; }
@@ -1491,6 +1551,7 @@ const REGRAS = [
   ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala, definem horários e o que fica liberado (como a câmera nas chamadas e criar figurinhas). Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
   ['Nada de print nas chamadas', 'Não tire print nem grave as videochamadas. A imagem dos seus amigos é deles. Toda videochamada mostra o seu nome e a hora na tela, e os responsáveis são avisados quando uma videochamada começa.'],
   ['Viu algo ruim? Denuncie', 'Segure o dedo na mensagem e toque em “Denunciar e esconder”. Ela some da tela e os responsáveis são avisados. Ninguém pode pedir segredo para você aqui.'],
+  ['Filtro de palavras', 'O Bag3r barra mensagens com ofensas antes de enviar e esconde as que chegam assim. Se acontecer várias vezes, ou se for algo sério, seus responsáveis são avisados (sem ver a mensagem).'],
   ['Mensagens não são apagadas', 'No Bag3r ninguém apaga nem muda mensagens, nem as crianças nem os responsáveis: pense antes de enviar.'],
 ];
 const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
@@ -1692,6 +1753,7 @@ const FERR = {
   nao_e_seu_filho: 'Essa criança não está ligada a você.', codigo_invalido: 'Código vencido ou travado. Peça para a criança gerar outro.',
   convites_demais: 'Você já tem 10 convites sem usar. Espere usarem ou vencerem.', ultimo_responsavel: 'Você é o único responsável dessa criança.',
   conta_nao_ativa: 'A conta ainda não foi liberada por um responsável.', regras_invalidas: 'Horários inválidos.',
+  ja_tem_responsavel: 'Essa criança já tem responsável. Peça para ele te convidar em Família → Convidar o outro responsável.',
   pedidos_demais: 'Muitos pedidos de amizade hoje. Tente de novo amanhã.', denuncias_demais: 'Muitas denúncias em pouco tempo. Fale direto com um responsável.',
 };
 const ferr = e => { const m = String((e && e.message) || e || ''); const k = Object.keys(FERR).find(x => m.includes(x)); return k ? FERR[k] : 'Sem conexão com o servidor.'; };
@@ -1736,7 +1798,7 @@ async function carregarFamilia(force) {
   for (const p of [...(FAM.responsaveis || []).map(x => ({ ...x, resp: true })), ...(FAM.filhos || []).map(x => ({ ...x, filho: true }))]) {
     const c = await get('contacts', p.id);
     if (!c) await put('contacts', { id: p.id, name: String(p.nome || '').slice(0, 25), unread: 0, last: Date.now(), preview: p.resp ? 'Seu responsável no Bag3r' : 'Seu filho no Bag3r', resp: !!p.resp, filho: !!p.filho });
-    else if (c.resp !== !!p.resp || c.filho !== !!p.filho) { c.resp = !!p.resp; c.filho = !!p.filho; await put('contacts', c); }
+    else if (c.resp !== !!p.resp || c.filho !== !!p.filho || (p.resp && ehCrianca() && c.blocked)) { c.resp = !!p.resp; c.filho = !!p.filho; if (p.resp && ehCrianca()) c.blocked = false; await put('contacts', c); }
   }
   renderList();
   aplicarFamilia();
@@ -1957,6 +2019,9 @@ async function painelFamilia() {
         <label style="justify-content:space-between"><span>📹 Câmera nas videochamadas<br><span class="small">Desligada: só ligação de voz.</span></span><input type="checkbox" data-perm="camera"${(f.permissoes || {}).camera !== false ? ' checked' : ''}></label>
         <label style="justify-content:space-between"><span>💟 Criar figurinhas e enviar GIFs<br><span class="small">Desligado: só as figurinhas prontas do Bag3r.</span></span><input type="checkbox" data-perm="figurinhas"${(f.permissoes || {}).figurinhas !== false ? ' checked' : ''}></label>
         <label style="justify-content:space-between"><span>📍 Enviar a localização<br><span class="small">Desligado: não consegue mandar onde está.</span></span><input type="checkbox" data-perm="localizacao"${(f.permissoes || {}).localizacao !== false ? ' checked' : ''}></label>
+        <label style="justify-content:space-between"><span>📎 Enviar anexos<br><span class="small">Fotos, vídeos, arquivos e a câmera do aparelho.</span></span><input type="checkbox" data-perm="anexos"${(f.permissoes || {}).anexos !== false ? ' checked' : ''}></label>
+        <label style="justify-content:space-between"><span>💾 Salvar fotos e vídeos no aparelho<br><span class="small">Desligado: não aparece salvar/baixar no que recebe.</span></span><input type="checkbox" data-perm="salvar"${(f.permissoes || {}).salvar !== false ? ' checked' : ''}></label>
+        <label style="justify-content:space-between"><span>🎤 Gravar áudios<br><span class="small">Desligado: sem mensagens de voz (ligações seguem normais).</span></span><input type="checkbox" data-perm="audio"${(f.permissoes || {}).audio !== false ? ' checked' : ''}></label>
       </div>
       <p class="small" style="margin:10px 0 4px"><b>Horário de uso:</b> ${(f.horarios || []).length ? f.horarios.map(r => 'bloqueado ' + esc(regraTxt(r))).join('; ') : 'sem limite'}</p>
       <div class="row" style="justify-content:flex-start">
@@ -1992,7 +2057,7 @@ async function painelFamilia() {
   d.querySelectorAll('[data-des]').forEach(b => b.onclick = e => { e.preventDefault(); const f = fam(b); confirmDlg(`Desfazer a amizade de ${f.nome} com ${b.dataset.n}? Eles não vão mais conseguir conversar.`, async () => { try { await rpc('bag3r_responder_amizade', { p_crianca: f.id, p_outro: b.dataset.des, p_aprovar: false }); reabrir(); } catch (er) { toast(ferr(er)); } }); });
   d.querySelectorAll('[data-perm]').forEach(cb => cb.onchange = async () => {
     const f = fam(cb), k = cb.dataset.perm, v = cb.checked;
-    try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${{ camera: 'Câmera nas videochamadas', figurinhas: 'Criar figurinhas e GIFs', localizacao: 'Enviar a localização' }[k]} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
+    try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${{ camera: 'Câmera nas videochamadas', figurinhas: 'Criar figurinhas e GIFs', localizacao: 'Enviar a localização', anexos: 'Enviar anexos', salvar: 'Salvar fotos e vídeos', audio: 'Gravar áudios' }[k]} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
     catch (e) { cb.checked = !v; toast(ferr(e)); }
   });
   d.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {

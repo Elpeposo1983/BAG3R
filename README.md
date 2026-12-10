@@ -5,7 +5,7 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - Versão para celular e navegador: https://elpeposo1983.github.io/BAG3R/
 - O servidor (Supabase) apenas repassa mensagens cifradas; o histórico fica em cada aparelho.
 
-## Controle parental (versão 7.4)
+## Controle parental (versão 7.5)
 
 - Toda conta é de **criança** ou de **responsável**. Uma criança só começa a usar o app depois que um responsável aprova ou vincula a conta.
 - Para duas crianças conversarem, um responsável de cada lado aprova a amizade. O servidor recusa qualquer mensagem fora dessas regras.
@@ -26,4 +26,8 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
   - Limite de 20 pedidos de amizade por dia; permissão de **enviar localização** no painel.
   - A biblioteca do Supabase agora vem junto com o app (`vendor-supabase.js`, supabase-js 2.120.0), sem depender de CDN.
   - **Esqueci a senha de administrador** (tela de entrada): manda um link para o e-mail de recuperação guardado no cofre do servidor (não está no código).
+- **Filtro de conteúdo** (7.5): roda só no aparelho da criança, antes de cifrar. Mensagens com ofensas, ameaças ou conteúdo sexual não são enviadas; as que chegam assim ficam escondidas (ofensa: "ver mesmo assim"; sexual/aliciamento: escondida e os responsáveis avisados). Frases de tristeza/risco são enviadas, a criança vê o CVV (188) e os responsáveis são avisados. O servidor recebe só a categoria, nunca o texto. É uma lista de palavras: não analisa fotos e pode ser contornado.
+- **Permissões novas** (7.5): enviar anexos (fotos, vídeos, arquivos, câmera), salvar fotos/vídeos no aparelho e gravar áudios.
+- A criança não consegue bloquear os próprios responsáveis.
+- Vincular filho por código só funciona para criança sem responsável; para entrar como outro responsável é preciso o convite de um responsável atual. O aviso de denúncia para o administrador não traz nomes de crianças de outras famílias.
 - O código do servidor fica em `supabase/` (migração, edge functions e testes: `supabase/testes/rodar.sh`).

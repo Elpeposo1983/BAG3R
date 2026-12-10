@@ -150,7 +150,7 @@ reset role;
 
 -- permissões: câmera e figurinhas (7.3)
 select pg_temp.como(:A); set role authenticated;
-select pg_temp.ok((public.bag3r_estado()->'permissoes') = '{"camera": true, "figurinhas": true, "localizacao": true}', 'sem escolha do responsável: tudo liberado');
+select pg_temp.ok((public.bag3r_estado()->'permissoes') = '{"anexos": true, "audio": true, "camera": true, "salvar": true, "figurinhas": true, "localizacao": true}', 'sem escolha do responsável: tudo liberado');
 do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a', 'camera', false); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'criança não muda as próprias permissões'); end $$;
 reset role;
 select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
@@ -275,5 +275,47 @@ select public.bag3r_aviso_senha(:A, (select id from u where n = 'P'));
 select pg_temp.como(:A); set role authenticated;
 select pg_temp.ok(public.bag3r_alertas()->0->>'tipo' = 'senha', 'Lucas é avisado da troca de senha');
 reset role;
+
+-- 7.5: permissões novas, filtro, vínculo e acesso só aos próprios filhos
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'anexos', false)->>'anexos') = 'false', 'mãe desliga anexos do Lucas');
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'salvar', false)->>'salvar') = 'false', 'mãe desliga salvar fotos do Lucas');
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'audio', false)->>'audio') = 'false', 'mãe desliga áudio do Lucas');
+select public.bag3r_alertas_lidos();
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a'::uuid, 'audio', true); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm <> 'x', 'pai do João não mexe nas permissões do Lucas'); end $$;
+select pg_temp.ok(not public.bag3r_filtro('ofensa'), 'filtro: responsável não usa');
+select public.bag3r_alertas_lidos();
+reset role;
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(not public.bag3r_filtro('ofensa') and not public.bag3r_filtro('ofensa'), 'filtro: 1ª e 2ª ofensa não avisam');
+select pg_temp.ok(public.bag3r_filtro('ofensa'), 'filtro: 3ª ofensa do dia avisa');
+select pg_temp.ok(not public.bag3r_filtro('ofensa'), 'filtro: 4ª ofensa não repete o aviso');
+select pg_temp.ok(public.bag3r_filtro('sexual') and not public.bag3r_filtro('sexual'), 'filtro: conteúdo sexual avisa uma vez a cada 6 h');
+select pg_temp.ok(public.bag3r_filtro('risco'), 'filtro: risco avisa');
+select pg_temp.ok(public.bag3r_filtro('sexual', true, :B), 'filtro: mensagem de aliciamento recebida avisa');
+select pg_temp.ok(not public.bag3r_filtro('ofensa', true, :B), 'filtro: ofensa recebida só esconde');
+do $$ begin perform public.bag3r_filtro('sexual', true, (select id from u where n = 'S')); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_pode', 'filtro: não acusa quem não é contato'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select pg_temp.ok((select count(*) from jsonb_array_elements(public.bag3r_alertas()) a where a->>'tipo' = 'filtro' and not (a->>'lido')::boolean) = 4, 'mãe recebe 4 avisos do filtro');
+select pg_temp.ok(not exists(select 1 from jsonb_array_elements(public.bag3r_alertas()) a where a->>'tipo' = 'filtro' and a->>'texto' ~* '(idiota|burro)'), 'aviso do filtro não leva o texto');
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+select pg_temp.ok(not exists(select 1 from jsonb_array_elements(public.bag3r_alertas()) a where a->>'tipo' = 'filtro'), 'pai do João não recebe avisos do filtro do Lucas');
+reset role;
+-- vínculo: criança que já tem responsável não pode ser vinculada por outro adulto
+select pg_temp.como(:A); set role authenticated; select public.bag3r_gerar_vinculo() as cod2 \gset
+reset role; select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+select set_config('t.cod2', :'cod2', false);
+do $$ begin perform public.bag3r_vincular('Lucas', current_setting('t.cod2')); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'ja_tem_responsavel', 'outro adulto não vira responsável do Lucas com código'); end $$;
+select pg_temp.ok(not private.eh_resp((select id from u where n = 'Q'), :A), 'pai do João continua sem acesso ao Lucas');
+select pg_temp.ok((select count(*) from public.find_user('Lucas')) = 0 and (select count(*) from public.find_devices(:A)) = 0, 'pai do João não acha nem vê aparelhos do Lucas');
+do $$ begin perform public.bag3r_relatorio('00000000-0000-0000-0000-00000000000a'::uuid); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm <> 'x', 'pai do João não vê relatório do Lucas'); end $$;
+select pg_temp.ok(not pg_temp.envia((select id from u where n = 'Q'), :A), 'pai do João não manda mensagem para o Lucas');
+reset role;
+-- denúncia: admin de fora não recebe nomes
+select pg_temp.ok(public.bag3r_pode_administrar((select id from u where n = 'P'), :B) = false, 'admin não administra criança de outra família');
 
 rollback;
