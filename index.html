@@ -134,6 +134,21 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 .regbox{background:var(--bg);border-radius:12px;padding:10px 12px;margin-bottom:10px}.regbox>b{display:block;margin-bottom:6px}.regbox .regras li{margin-bottom:6px}.regbox .regras span{font-size:13px}
 .aceito{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}.aceito input{width:20px;height:20px}
 .net{background:var(--err);color:#fff;text-align:center;font-size:13px;padding:4px}
+/* 7.0: família */
+.tela{position:fixed;inset:0;z-index:45;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
+.tela .card{text-align:center}.tela .big{font-size:54px;line-height:1;margin:6px 0 10px}
+.tela .row{justify-content:center}
+#trava{background:light-dark(#1c1733,#0d0b18);color:#fff}#trava .card{background:#2a2250;color:#fff}#trava .small{color:#c8bff0}
+.pausa{background:#ffd23f;color:#1b1b1b;text-align:center;font-size:13px;padding:6px 10px;font-weight:600}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:8px;padding:1px 8px;margin-top:2px}
+.tag.ok{background:rgba(47,191,113,.2);color:light-dark(#1d7a48,#7fe0aa)}.tag.av2{background:rgba(91,63,209,.18);color:var(--acc2)}.tag.pa{background:rgba(224,69,43,.15);color:var(--err)}
+.fcard{background:var(--bg);border-radius:14px;padding:12px;margin:10px 0}.fh{display:flex;gap:10px;align-items:center}
+.ped{border-top:1px solid var(--line);padding:8px 0}.ped:first-of-type{border-top:0}
+.barras{display:flex;gap:6px;align-items:flex-end;height:84px;margin:4px 0}.barras>div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:2px}
+.barras span{display:block;width:100%;min-height:2px;background:var(--acc);border-radius:4px 4px 0 0}.barras b{font-size:11px}.barras small{font-size:11px;color:var(--mute)}
+.dias{display:flex;gap:4px;margin-bottom:8px}.dias label{flex:1}.dias input{position:absolute;opacity:0;pointer-events:none}
+.dias span{display:grid;place-items:center;height:34px;border-radius:9px;background:var(--panel);font-weight:700;cursor:pointer;border:1px solid var(--line)}
+.dias input:checked+span{background:var(--acc2);color:#fff;border-color:var(--acc2)}.dias input:focus-visible+span{outline:3px solid #ffd23f}
 </style></head><body>
 
 <section id="auth" hidden>
@@ -163,6 +178,7 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
     </div>
     <div class="srch"><input id="q" class="inp" type="search" placeholder="Buscar conversas e mensagens" aria-label="Buscar" autocomplete="off"></div>
     <div id="net" class="net" hidden>Sem conexão. Tentando de novo…</div>
+    <div id="pausa" class="pausa" hidden>Sua conta está pausada pelo responsável. Você só consegue falar com ele.</div>
     <div id="chats"></div>
   </aside>
   <section id="conv">
@@ -198,6 +214,20 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
   <div class="cbtns" id="cIn"><button class="cb red" id="cDecline" aria-label="Recusar">Recusar</button><button class="cb green" id="cAccept" aria-label="Atender">Atender</button></div>
   <div class="cbtns" id="cOn" hidden><button class="cb" id="cMute" aria-label="Microfone">Mudo</button><button class="cb" id="cCam" aria-label="Câmera">Câmera</button><button class="cb red" id="cEnd" aria-label="Desligar">Desligar</button></div>
   <audio id="aRemote" autoplay></audio>
+</section>
+<section id="espera" class="tela" hidden>
+  <div class="card"><div class="big">🔒</div><h3 style="margin:0 0 8px">Aguardando responsável</h3>
+    <p id="esperaTxt"></p>
+    <div id="esperaCod"><button class="btn roxo" id="esperaGerar">Gerar código</button></div>
+    <div id="esperaBox" hidden style="margin-top:12px;text-align:left"></div>
+    <div class="row" style="margin-top:14px"><button class="btn sec" id="esperaSair">Sair</button><button class="btn" id="esperaAtualizar">Já liberou? Atualizar</button></div>
+  </div>
+</section>
+<section id="trava" class="tela" hidden>
+  <div class="card"><div class="big">🌙</div><h3 style="margin:0 0 8px">Hora de dar uma pausa</h3>
+    <p>Seus responsáveis definiram este horário sem Bag3r.</p><p class="small" id="travaAte"></p>
+    <div class="row"><button class="btn" id="travaResp">Falar com meu responsável</button></div>
+  </div>
 </section>
 <div id="toast" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
