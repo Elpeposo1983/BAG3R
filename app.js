@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.2.0';
+const VERSAO = '7.3.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -451,7 +451,7 @@ $('#chats').addEventListener('click', async e => { const b = e.target.closest('.
 function headerFor(c) {
   $('#cName').textContent = dn(c); $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
   $('#chatv .who small').textContent = c.group ? `${(c.members || []).length} participantes` : 'criptografado de ponta a ponta';
-  $('#bVoice').hidden = $('#bVideo').hidden = !!c.group;
+  $('#bVoice').hidden = !!c.group; $('#bVideo').hidden = !!c.group || !pode('camera');
   const bb = $('#blockbar');
   if (c.blocked || c.left) {
     bb.hidden = false; $('#fSend').hidden = true; $('#recbar').hidden = true;
@@ -732,6 +732,7 @@ async function startCall(video) {
   const c = await get('contacts', CUR); if (!c || c.group) return;
   if (CALL) { toast('Já existe uma chamada em andamento.'); return; }
   if (c.blocked) { toast('Desbloqueie para ligar.'); return; }
+  if (video && !pode('camera')) { toast('Seu responsável não liberou a câmera nas chamadas. Faça uma ligação de voz.', 4000); return; }
   if (!navigator.mediaDevices || !window.RTCPeerConnection) { toast('Este aparelho não faz chamadas pelo navegador.'); return; }
   await loadIce();
   let local; try { local = await getMedia(video); } catch { toast(video ? 'Permita câmera e microfone para a videochamada.' : 'Permita o microfone para ligar.'); return; }
@@ -741,9 +742,13 @@ async function startCall(video) {
   try {
     await pc.setLocalDescription(await pc.createOffer()); await iceDone(pc);
     if (CALL !== C) return;
+    // videochamada de criança: o servidor confere a câmera e avisa os responsáveis (se for com outra criança)
+    if (video && ehCrianca()) {
+      try { await rpc('bag3r_chamada_video', { p_outro: c.id }); }
+      catch (e) { if (/camera_bloqueada/.test(String(e && (e.message || e.code) || '') + JSON.stringify(e || {}))) { carregarFamilia(true); endCall('Seu responsável não liberou a câmera nas chamadas. Faça uma ligação de voz.', false); return; } console.warn('aviso de chamada', e); }
+      if (CALL !== C) return;
+    }
     await sendSignal(c, { t: 'call', cid: C.id, video: !!video, sdp: pc.localDescription.sdp });
-    // videochamada entre crianças: os responsáveis das duas são avisados
-    if (video && ehCrianca() && !respIds().has(c.id)) rpc('bag3r_chamada_video', { p_outro: c.id }).catch(e => console.warn('aviso de chamada', e));
     if (CALL !== C) return;
     setCallState('Tocando…'); startRing(false);
     C.timeout = setTimeout(() => { if (CALL === C && !C.t0 && !C.answered) endCall('Sem resposta', true); }, 45000);
@@ -781,6 +786,7 @@ $('#cAccept').onclick = async () => {
   C.accepted = true; stopRing(); clearTimeout(C.timeout);
   await loadIce();
   let local;
+  if (C.video && !pode('camera')) { C.video = false; toast('Seu responsável não liberou a câmera: você entra só com áudio.', 4000); }
   try { local = await getMedia(C.video); }
   catch { try { local = await getMedia(false); C.video = false; } catch { toast('Permita o microfone para atender.'); endCall(null, true); return; } }
   if (CALL !== C) { local.getTracks().forEach(t => t.stop()); return; }
@@ -962,6 +968,7 @@ const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).to
 const MAXB = 25 * 1024 * 1024;
 async function sendFile(chat, f) {
   if (/^image\/(jpeg|png|webp|heic|heif|bmp)$/.test(f.type)) return sendImage(chat, f);
+  if (f.type === 'image/gif' && !pode('figurinhas')) { toast('Seu responsável não liberou o envio de GIFs.'); return; }
   if (f.type === 'image/gif' && f.size <= 8 * 1024 * 1024) { let w = 0, h = 0; try { const bm = await createImageBitmap(f); w = bm.width; h = bm.height; } catch {} return sendMedia(chat, f, 'img', { w, h }); }
   if (f.size > MAXB) { toast(`"${f.name}" passa de 25 MB e não pode ser enviado.`); return; }
   if (/^video\/(mp4|webm|quicktime|3gpp)$/.test(f.type)) return sendMedia(chat, f, 'video', { size: f.size });
@@ -1270,13 +1277,13 @@ async function stickerPicker(c) {
   const mine = (await get('kv', 'stickers')) || [];
   const mu = await Promise.all(mine.map(x => blobUrl(x.blob)));
   const d = dialog(`<h3>Figurinhas</h3><div class="stkgrid">${STK.map(s => `<button data-s="${s[0]}" aria-label="${esc(s[3])}">${stickerSvg(s[0])}</button>`).join('')}${mine.map((x, i) => mu[i] ? `<button data-m="${i}" aria-label="Minha figurinha"><img src="${esc(mu[i])}" alt=""></button>` : '').join('')}</div>
-    <div class="row" style="justify-content:space-between"><button type="button" class="btn sec" id="mk">Criar com uma foto</button><button class="btn sec" data-x>Fechar</button></div><input type="file" id="stkIn" accept="image/*" hidden>`);
+    <div class="row" style="justify-content:space-between">${pode('figurinhas') ? '<button type="button" class="btn sec" id="mk">Criar com uma foto</button>' : '<span class="small">Criar figurinhas não foi liberado pelo seu responsável.</span>'}<button class="btn sec" data-x>Fechar</button></div><input type="file" id="stkIn" accept="image/*" hidden>`);
   d.onclick = async e => {
     const b = e.target.closest('[data-s],[data-m]'); if (!b) return; d.remove();
     if (b.dataset.s) sendLocal(c, { t: 'sticker', s: b.dataset.s, reply: takeReply() });
     else { const x = mine[+b.dataset.m], blob = x && await get('blobs', x.blob); if (blob) sendMedia(c, blob, 'sticker', { w: 256, h: 256 }); }
   };
-  d.querySelector('#mk').onclick = e => { e.stopPropagation(); d.querySelector('#stkIn').click(); };
+  if (d.querySelector('#mk')) d.querySelector('#mk').onclick = e => { e.stopPropagation(); d.querySelector('#stkIn').click(); };
   d.querySelector('#stkIn').onchange = async e => {
     const f = e.target.files[0]; d.remove(); if (!f) return;
     const blob = await makeSticker(f); if (!blob) { toast('Não consegui usar essa imagem.'); return; }
@@ -1365,7 +1372,7 @@ const REGRAS = [
   ['Sobrenome só se precisar', 'Se já existir alguém com o seu nome, aí sim acrescente o sobrenome. Ex.: "Jó Silva".'],
   ['Respeito sempre', 'Nada de ofensas, ameaças ou conteúdo que constranja alguém.'],
   ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
-  ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala e definem horários. Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
+  ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala, definem horários e o que fica liberado (como a câmera nas chamadas e criar figurinhas). Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
   ['Nada de print nas chamadas', 'Não tire print nem grave as videochamadas. A imagem dos seus amigos é deles. Toda videochamada mostra o seu nome e a hora na tela, e os responsáveis são avisados quando uma videochamada começa.'],
   ['Mensagens não são apagadas', 'No Bag3r ninguém apaga nem muda mensagens, nem as crianças nem os responsáveis: pense antes de enviar.'],
 ];
@@ -1597,6 +1604,8 @@ const regraTxt = r => {
   const dias = ds.length === 7 ? 'todos os dias' : ds.join() === '1,2,3,4,5' ? 'de segunda a sexta' : ds.join() === '0,6' ? 'fim de semana' : ds.map(x => DIAS_NOME[x]).join(', ');
   return `${dias}, das ${r.i} às ${r.f}`;
 };
+// permissões que o responsável liga/desliga (sem escolha: liberado)
+const pode = k => !ehCrianca() || !FAM || !FAM.permissoes || FAM.permissoes[k] !== false;
 const travado = () => ehCrianca() && FAM.status === 'ativo' && bloqueadoEm(FAM.horarios);
 
 async function carregarFamilia(force) {
@@ -1622,6 +1631,7 @@ function aplicarFamilia() {
   $('#espera').hidden = !(ehCrianca() && FAM.status === 'pendente');
   if (!$('#espera').hidden) telaEspera();
   $('#pausa').hidden = !(ehCrianca() && FAM.status === 'suspenso');
+  if (!pode('camera')) $('#bVideo').hidden = true;
   const trava = travado();
   if (trava && !(CUR && respIds().has(CUR))) mostrarTrava(); else $('#trava').hidden = true;
 }
@@ -1823,6 +1833,11 @@ async function painelFamilia() {
       ${rel ? `<details><summary class="small" style="cursor:pointer">Contatos e grupos no aparelho (atualizado ${esc(seenLabel(rel.em))})</summary>
          <p class="small" style="margin:6px 0 2px"><b>Contatos:</b> ${rel.contatos.map(c => esc(c.nome) + (c.apelido ? ` (“${esc(c.apelido)}”)` : '') + (c.bloqueado ? ' · bloqueado' : '')).join(', ') || 'nenhum'}</p>
          <p class="small" style="margin:6px 0 2px"><b>Grupos:</b></p>${rel.grupos.map(g => `<p class="small" style="margin:0 0 4px">• <b>${esc(g.nome)}</b>: ${g.membros.map(esc).join(', ')}</p>`).join('') || '<p class="small" style="margin:0">nenhum</p>'}</details>` : ''}
+      <p class="small" style="margin:10px 0 4px"><b>Permissões</b></p>
+      <div class="mlist">
+        <label style="justify-content:space-between"><span>📹 Câmera nas videochamadas<br><span class="small">Desligada: só ligação de voz.</span></span><input type="checkbox" data-perm="camera"${(f.permissoes || {}).camera !== false ? ' checked' : ''}></label>
+        <label style="justify-content:space-between"><span>💟 Criar figurinhas e enviar GIFs<br><span class="small">Desligado: só as figurinhas prontas do Bag3r.</span></span><input type="checkbox" data-perm="figurinhas"${(f.permissoes || {}).figurinhas !== false ? ' checked' : ''}></label>
+      </div>
       <p class="small" style="margin:10px 0 4px"><b>Horário de uso:</b> ${(f.horarios || []).length ? f.horarios.map(r => 'bloqueado ' + esc(regraTxt(r))).join('; ') : 'sem limite'}</p>
       <div class="row" style="justify-content:flex-start">
         <button class="btn" data-a="relatorio">Relatório do dia</button>
@@ -1854,6 +1869,11 @@ async function painelFamilia() {
     catch (e) { toast(ferr(e)); }
   });
   d.querySelectorAll('[data-des]').forEach(b => b.onclick = e => { e.preventDefault(); const f = fam(b); confirmDlg(`Desfazer a amizade de ${f.nome} com ${b.dataset.n}? Eles não vão mais conseguir conversar.`, async () => { try { await rpc('bag3r_responder_amizade', { p_crianca: f.id, p_outro: b.dataset.des, p_aprovar: false }); reabrir(); } catch (er) { toast(ferr(er)); } }); });
+  d.querySelectorAll('[data-perm]').forEach(cb => cb.onchange = async () => {
+    const f = fam(cb), k = cb.dataset.perm, v = cb.checked;
+    try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${k === 'camera' ? 'Câmera nas videochamadas' : 'Criar figurinhas e GIFs'} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
+    catch (e) { cb.checked = !v; toast(ferr(e)); }
+  });
   d.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
     const f = fam(b), a = b.dataset.a;
     const status = async s => { try { await rpc('bag3r_definir_status', { p_crianca: f.id, p_status: s }); reabrir(); } catch (e) { toast(ferr(e)); } };

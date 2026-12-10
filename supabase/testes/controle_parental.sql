@@ -148,6 +148,28 @@ select pg_temp.ok((public.bag3r_alertas()->0->>'tipo') = 'chamada' and (public.b
 select pg_temp.ok(not (public.bag3r_alertas()::text like '%acionado_por%'), 'lista não expõe ids internos');
 reset role;
 
+-- permissões: câmera e figurinhas (7.3)
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok((public.bag3r_estado()->'permissoes') = '{"camera": true, "figurinhas": true}', 'sem escolha do responsável: tudo liberado');
+do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a', 'camera', false); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'criança não muda as próprias permissões'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a', 'camera', false); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'pai do João não muda permissões do Lucas'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'camera', false)->>'camera') = 'false', 'mãe desliga a câmera do Lucas');
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'figurinhas', false)->>'figurinhas') = 'false', 'mãe desliga as figurinhas do Lucas');
+select pg_temp.ok((public.bag3r_painel()->'filhos'->0->'permissoes'->>'camera') = 'false', 'painel mostra a permissão');
+do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a', 'outra', false); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'permissao_invalida', 'permissão desconhecida recusada'); end $$;
+reset role;
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok((public.bag3r_estado()->'permissoes'->>'camera') = 'false', 'Lucas vê que a câmera está desligada');
+do $$ begin perform public.bag3r_chamada_video('00000000-0000-0000-0000-00000000000b'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'camera_bloqueada', 'servidor recusa videochamada com câmera desligada'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+select public.bag3r_definir_permissao(:A, 'camera', true);
+reset role;
+
 -- horário de uso: bloqueado o dia todo
 insert into public.push_subs(endpoint, device_id) select 'https://push/lucas', id from public.devices where user_id = :A;
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;
