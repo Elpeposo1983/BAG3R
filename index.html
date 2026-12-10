@@ -138,6 +138,8 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 .tela{position:fixed;inset:0;z-index:45;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
 .tela .card{text-align:center}.tela .big{font-size:54px;line-height:1;margin:6px 0 10px}
 .tela .row{justify-content:center}
+.aviso{background:light-dark(#efe9ff,#2a2250);border-left:4px solid var(--acc2);border-radius:12px;padding:12px 14px}.aviso p{margin:0 0 10px}
+.comofunc{margin:0;padding-left:20px;font-size:14px}.comofunc li{margin:0 0 6px}
 #trava{background:light-dark(#1c1733,#0d0b18);color:#fff}#trava .card{background:#2a2250;color:#fff}#trava .small{color:#c8bff0}
 .pausa{background:#ffd23f;color:#1b1b1b;text-align:center;font-size:13px;padding:6px 10px;font-weight:600}
 .tag{display:inline-block;font-size:12px;font-weight:700;border-radius:8px;padding:1px 8px;margin-top:2px}
@@ -216,7 +218,25 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
   <audio id="aRemote" autoplay></audio>
 </section>
 <section id="espera" class="tela" hidden>
-  <div class="card"><div class="big">🔒</div><h3 style="margin:0 0 8px">Aguardando responsável</h3>
+  <div class="card"><div class="big">🔒</div><h3 style="margin:0 0 8px" id="esperaTit">Aguardando responsável</h3>
+    <div id="esperaAviso" hidden style="text-align:left">
+      <p style="margin:0 0 10px;font-weight:700;text-align:center">Mostre esta mensagem para seu pai, sua mãe ou quem cuida de você:</p>
+      <div class="aviso">
+        <p>Esse é um app de conversa criado pelo <b>Lucas Kahn</b> para se comunicar com seus amigos em segurança. Cada criança precisa ser autorizada pelo seu responsável.</p>
+        <p>Se você quiser saber mais e autorizar seu filho a acessar o aplicativo, me mande uma mensagem.</p>
+        <p style="margin-bottom:0"><b>Pedro Kahn</b> (pai do Lucas)<br>Meu contato está no grupo de WhatsApp da turma.</p>
+      </div>
+      <p style="margin:12px 0 6px;font-weight:700">Como funciona</p>
+      <ul class="comofunc">
+        <li>É um grupo fechado, só para crianças conhecidas e autorizadas pelos seus responsáveis.</li>
+        <li>Todo pedido de amizade e todo grupo precisam ser autorizados pelo responsável.</li>
+        <li>O responsável tem a conta Família: define os horários de uso, remove amizades, suspende a conta e muda a senha se quiser.</li>
+        <li>A criança tem o botão "Mostrar pro meu responsável" para mostrar qualquer conversa.</li>
+        <li>As mensagens são privadas e cifradas.</li>
+      </ul>
+      <div class="row" style="justify-content:center;margin:10px 0 4px"><button class="btn roxo" id="esperaCompart">Mandar esta mensagem para meu responsável</button></div>
+      <p class="small" style="margin:14px 0 6px">Depois que seu responsável entrar no Bag3r, toque em <b>Gerar código</b> e mostre o código para ele.</p>
+    </div>
     <p id="esperaTxt"></p>
     <div id="esperaCod"><button class="btn roxo" id="esperaGerar">Gerar código</button></div>
     <div id="esperaBox" hidden style="margin-top:12px;text-align:left"></div>

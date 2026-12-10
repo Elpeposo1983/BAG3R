@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.0.0';
+const VERSAO = '7.0.1';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -1195,8 +1195,7 @@ async function afterLogin() {
   beat(); clearInterval(BEAT); BEAT = setInterval(beat, 25000);
   closePushNotes();
   if (!DESKTOP && 'Notification' in window && Notification.permission === 'granted') setupPush(false);
-  setTimeout(offerSync, 1500);
-  checkRules();
+  if (!(ehCrianca() && FAM.status === 'pendente')) { setTimeout(offerSync, 1500); checkRules(); }
   setTimeout(() => enviarRelatorio(false), 4000);
 }
 document.addEventListener('visibilitychange', async () => {
@@ -1635,11 +1634,32 @@ function mostrarTrava() {
 }
 function telaEspera() {
   const temResp = (FAM.responsaveis || []).length > 0;
+  $('#esperaAviso').hidden = temResp;
+  $('#esperaTit').textContent = temResp ? 'Aguardando responsável' : 'Peça para seu responsável';
   $('#esperaTxt').innerHTML = temResp
-    ? `Sua conta foi criada. Agora ${esc(FAM.responsaveis.map(r => r.nome).join(' ou '))} precisa abrir o Bag3r e aprovar você em <b>Ajustes → Família</b>.`
-    : 'Antes de conversar, um responsável seu (pai, mãe ou quem cuida de você) precisa liberar sua conta. Toque em <b>Gerar código</b> e mostre o código para ele.';
+    ? `Sua conta foi criada. Agora ${esc(FAM.responsaveis.map(r => r.nome).join(' ou '))} precisa abrir o Bag3r e aprovar você em <b>Ajustes → Família</b>.` : '';
+  $('#esperaTxt').hidden = !temResp;
   $('#esperaCod').hidden = temResp;
 }
+const AVISO_RESP = `Esse é um app de conversa criado pelo Lucas Kahn para se comunicar com seus amigos em segurança. Cada criança precisa ser autorizada pelo seu responsável.
+
+Se você quiser saber mais e autorizar seu filho a acessar o aplicativo, me mande uma mensagem.
+
+Pedro Kahn (pai do Lucas)
+Meu contato está no grupo de WhatsApp da turma.
+
+Como funciona:
+- É um grupo fechado, só para crianças conhecidas e autorizadas pelos seus responsáveis.
+- Todo pedido de amizade e todo grupo precisam ser autorizados pelo responsável.
+- O responsável tem a conta Família: define os horários de uso, remove amizades, suspende a conta e muda a senha se quiser.
+- A criança tem o botão "Mostrar pro meu responsável" para mostrar qualquer conversa.
+- As mensagens são privadas e cifradas.
+
+Bag3r: https://elpeposo1983.github.io/BAG3R/`;
+$('#esperaCompart').onclick = async () => {
+  try { if (navigator.share) { await navigator.share({ title: 'Bag3r', text: AVISO_RESP }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(AVISO_RESP); toast('Mensagem copiada. Cole no WhatsApp do seu responsável.', 4000); } catch { toast('Não consegui copiar. Mostre a tela para seu responsável.'); }
+};
 $('#esperaGerar').onclick = async () => {
   try {
     const c = await rpc('bag3r_gerar_vinculo');
