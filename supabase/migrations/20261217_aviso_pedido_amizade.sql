@@ -36,7 +36,7 @@ begin
   n_quem := coalesce(private.nome_de(quem), 'Uma criança'); n_outro := coalesce(private.nome_de(outro), 'outra criança');
   for r in select responsavel from public.responsaveis where crianca = outro loop
     perform private.alertar(r, outro, 'amizade',
-      n_quem || ' quer ser amigo de ' || n_outro || ' no Bag3r. Abra Ajustes > Família para aprovar ou recusar.', me, quem);
+      n_quem || ' quer fazer amizade com ' || n_outro || ' no Bag3r. Abra Ajustes > Família para aprovar ou recusar.', me, quem);
   end loop;
   if not pelo_resp then
     for r in select responsavel from public.responsaveis where crianca = quem loop

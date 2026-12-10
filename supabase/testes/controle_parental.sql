@@ -81,7 +81,7 @@ select pg_temp.ok(public.bag3r_pedir_amizade('Ninguem') = 'nao_encontrado', 'ped
 select pg_temp.ok(public.bag3r_pedir_amizade('Pedro Kahn') = 'nao_encontrado', 'criança não pede amizade a adulto');
 select pg_temp.ok(public.bag3r_pedir_amizade('Joao') = 'pedido', 'Lucas pede amizade ao João');
 reset role;
-select pg_temp.ok((select count(*) from public.alertas where tipo = 'amizade' and responsavel = (select id from u where n = 'Q') and texto like '%quer ser amigo de%' and crianca = :B) = 1, 'responsável do João é avisado do pedido de amizade');
+select pg_temp.ok((select count(*) from public.alertas where tipo = 'amizade' and responsavel = (select id from u where n = 'Q') and texto like '%quer fazer amizade com%' and crianca = :B) = 1, 'responsável do João é avisado do pedido de amizade');
 select pg_temp.ok((select count(*) from public.alertas where tipo = 'amizade' and responsavel = (select id from u where n = 'P') and texto like '%pediu amizade com%' and crianca = :A) = 1, 'responsável do Lucas é avisado do pedido de amizade');
 delete from public.alertas where tipo = 'amizade'; -- os testes abaixo contam só os outros avisos
 select pg_temp.como(:A); set role authenticated;
