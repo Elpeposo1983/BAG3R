@@ -5,7 +5,7 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - Versão para celular e navegador: https://elpeposo1983.github.io/BAG3R/
 - O servidor (Supabase) apenas repassa mensagens cifradas; o histórico fica em cada aparelho.
 
-## Controle parental (versão 7)
+## Controle parental (versão 7.0.0)
 
 - Toda conta é de **criança** ou de **responsável**. Uma criança só começa a usar o app depois que um responsável aprova ou vincula a conta.
 - Para duas crianças conversarem, um responsável de cada lado aprova a amizade. O servidor recusa qualquer mensagem fora dessas regras.
