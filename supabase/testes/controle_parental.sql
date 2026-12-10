@@ -57,7 +57,7 @@ select pg_temp.ok(not pg_temp.envia(:A, :B), 'Lucas ainda não fala com João');
 
 -- co-responsável (mãe)
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;
-select public.bag3r_gerar_convite('coresp') as cm \gset
+select public.bag3r_convite_resp(array[:A]::uuid[]) as cm \gset
 select public.bag3r_gerar_convite('responsavel') as cq \gset
 reset role;
 insert into u values ('M', pg_temp.registra('Ana Kahn', :'cm'));
@@ -354,5 +354,31 @@ select pg_temp.ok(jsonb_array_length(public.bag3r_meus_dados()->'seus_filhos') =
 reset role;
 select private.retencao();
 select pg_temp.ok(true, 'limpeza dos prazos roda');
+
+-- responsáveis escolhidos filho por filho (filhos de mães/pais diferentes)
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+do $$ begin perform public.bag3r_gerar_convite('coresp'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'versao_antiga', 'convite antigo de outro responsável não é mais gerado'); end $$;
+select public.bag3r_gerar_convite('crianca') as cbia \gset
+reset role;
+insert into u values ('BIA', pg_temp.registra('Bia Kahn', :'cbia'));
+select pg_temp.ok(not private.eh_resp((select id from u where n = 'M'), (select id from u where n = 'BIA')), 'filha nova do pai não fica ligada à mãe do Lucas');
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+do $$ begin perform public.bag3r_convite_resp('{}'::uuid[]); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'escolha_filho', 'convite de responsável exige escolher filho'); end $$;
+select public.bag3r_convite_resp(array[(select id from u where n = 'BIA')]::uuid[]) as cbr \gset
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+do $$ begin perform public.bag3r_convite_resp(array['00000000-0000-0000-0000-00000000000a']::uuid[]); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'não convida responsável para filho que não é seu'); end $$;
+select pg_temp.ok((public.bag3r_usar_convite_resp(:'cbr')->>'ok')::boolean, 'responsável que já tem conta usa o código');
+select pg_temp.ok(not (public.bag3r_usar_convite_resp(:'cbr')->>'ok')::boolean, 'código já usado não vale de novo');
+reset role;
+select pg_temp.ok(private.eh_resp((select id from u where n = 'Q'), (select id from u where n = 'BIA')), 'ficou responsável só da Bia');
+select pg_temp.ok(not private.eh_resp((select id from u where n = 'Q'), :A), 'e não do Lucas');
+select pg_temp.ok((select count(*) from public.alertas where tipo = 'conta' and responsavel = (select id from u where n = 'P') and texto like '%agora também é responsável de%' and crianca = (select id from u where n = 'BIA')) = 1, 'quem já cuidava é avisado do novo responsável');
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+select pg_temp.ok(jsonb_array_length(public.bag3r_responsaveis_de((select id from u where n = 'BIA'))) = 2, 'Bia tem 2 responsáveis');
+select pg_temp.ok(public.bag3r_remover_responsavel((select id from u where n = 'BIA'), (select id from u where n = 'Q')) = 'ok', 'pai tira o outro responsável da Bia');
+do $$ begin perform public.bag3r_remover_responsavel((select id from u where n = 'BIA'), (select id from u where n = 'P')); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'ultimo_responsavel', 'não tira o último responsável'); end $$;
+reset role;
+select pg_temp.ok((select count(*) from public.alertas where tipo = 'conta' and responsavel = (select id from u where n = 'Q') and texto like '%tirou você dos responsáveis de%') = 1, 'quem saiu é avisado');
 
 rollback;

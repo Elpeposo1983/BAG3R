@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.6';
+const VERSAO = '7.6.7';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -1888,7 +1888,7 @@ const DIAS_NOME = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 
 const FERR = {
   apenas_responsavel: 'Só um responsável pode fazer isso.', apenas_admin: 'Só o responsável administrador pode fazer isso.',
   nao_e_seu_filho: 'Essa criança não está ligada a você.', codigo_invalido: 'Código vencido ou travado. Peça para a criança gerar outro.',
-  convites_demais: 'Você já tem 10 convites sem usar. Espere usarem ou vencerem.', ultimo_responsavel: 'Você é o único responsável dessa criança.',
+  convites_demais: 'Você já tem 10 convites sem usar. Espere usarem ou vencerem.', ultimo_responsavel: 'Você é o único responsável dessa criança.', escolha_filho: 'Marque pelo menos um filho.',
   conta_nao_ativa: 'A conta ainda não foi liberada por um responsável.', regras_invalidas: 'Horários inválidos.',
   versao_antiga: 'O app está desatualizado. Feche e abra de novo.', tente_mais_tarde: 'Muitos pedidos agora. Tente daqui a pouco.',
   ja_tem_responsavel: 'Essa criança já tem responsável. Peça para ele te convidar em Família → Convidar o outro responsável.',
@@ -2170,6 +2170,7 @@ async function painelFamilia() {
         <button class="btn sec" data-a="horario">Horários</button>
         <button class="btn sec" data-a="amizade">Pedir amizade por ele</button>
         <button class="btn sec" data-a="senha">Nova senha</button>
+        <button class="btn sec" data-a="resps">Responsáveis</button>
         ${f.status === 'ativo' ? '<button class="btn sec" data-a="pausar">Pausar conta</button>' : f.status === 'suspenso' ? '<button class="btn" data-a="reativar">Reativar conta</button>' : ''}
         <button class="btn sec" data-a="excluir" style="color:var(--err)">Excluir conta</button>
       </div></div>`;
@@ -2183,7 +2184,8 @@ async function painelFamilia() {
     <div class="menu1" style="margin-top:12px">
       <button data-g="crianca">Convidar meu filho (código de convite)</button>
       <button data-g="vincular">Vincular filho que já tem conta</button>
-      <button data-g="coresp">Convidar o outro responsável (mãe/pai)</button>
+      <button data-g="coresp">Convidar outro responsável (mãe/pai)</button>
+      <button data-g="usarcod">Tenho um código de outro responsável</button>
       ${ME.admin ? '<button data-g="responsavel">Convidar outra família (responsável)</button>' : ''}
       <button data-x>Fechar</button></div>
     ${(P.convites || []).length ? `<details style="margin-top:12px"><summary class="small" style="cursor:pointer">Convites que você gerou</summary>${P.convites.map(c => `<p class="small" style="margin:4px 0">${{ crianca: 'Filho', coresp: 'Outro responsável', responsavel: 'Outra família' }[c.tipo] || 'Antigo'} · ${c.usado ? 'usado por ' + esc(c.usado_por) : Date.parse(c.expira) < Date.now() ? 'vencido' : 'vale até ' + esc(new Date(c.expira).toLocaleDateString('pt-BR'))}</p>`).join('')}</details>` : ''}`);
@@ -2213,6 +2215,7 @@ async function painelFamilia() {
     if (a === 'relatorio') relatorioDialog(f);
     if (a === 'excluir') { d.remove(); excluirConta(f); }
     if (a === 'senha') { d.remove(); resetDialog(f.nome); }
+    if (a === 'resps') responsaveisDialog(f, reabrir);
     if (a === 'amizade') {
       const dd = dialog(`<h3>Pedir amizade por ${esc(f.nome)}</h3><form><label class="field"><span>Nome da outra criança no Bag3r</span><input class="inp" name="u" autocomplete="off"></label><p class="small">O seu lado já fica aprovado. Falta o responsável da outra criança aprovar.</p><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Pedir</button></div></form>`);
       dd.querySelector('form').onsubmit = async e => {
@@ -2225,6 +2228,8 @@ async function painelFamilia() {
   d.querySelectorAll('[data-g]').forEach(b => b.onclick = async () => {
     const g = b.dataset.g;
     if (g === 'vincular') { d.remove(); vincularDialog(); return; }
+    if (g === 'usarcod') { d.remove(); usarCodigoRespDialog(); return; }
+    if (g === 'coresp') { escolherFilhosDialog(fs, reabrir); return; }
     try {
       const c = await rpc('bag3r_gerar_convite', { p_tipo: g });
       const quem = { crianca: 'seu filho', coresp: 'o outro responsável dos seus filhos', responsavel: 'o responsável da outra família' }[g];
@@ -2234,6 +2239,53 @@ async function painelFamilia() {
       dd.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(c); toast('Copiado.'); } catch {} };
     } catch (e) { toast(ferr(e)); }
   });
+}
+function mostrarConviteResp(c, nomes) {
+  const dd = dialog(`<h3>Convite de responsável</h3><p>Passe este código só para a mãe/pai de <b>${esc(nomes.join(', '))}</b>. Ele vale por <b>7 dias</b> e só pode ser usado uma vez.</p><div class="codes" style="text-align:center;font-size:20px">${esc(c)}</div>
+    <p class="small">Quem ainda não tem conta usa o código em <b>Criar conta</b>. Quem já tem conta de responsável vai em <b>Família › Tenho um código de outro responsável</b>. A pessoa fica responsável só por ${esc(nomes.join(', '))}.</p>
+    <div class="row"><button class="btn sec" id="cp">Copiar</button><button class="btn" data-x>Fechar</button></div>`);
+  dd.querySelector('#cp').onclick = async () => { try { await navigator.clipboard.writeText(c); toast('Copiado.'); } catch {} };
+}
+function escolherFilhosDialog(fs, depois) {
+  if (!fs.length) { toast('Primeiro ligue um filho a você.'); return; }
+  const d = dialog(`<h3>Convidar outro responsável</h3><p class="small">Marque só os filhos que essa pessoa vai acompanhar. Filhos de mães ou pais diferentes: faça um convite para cada um.</p>
+    <form><div class="mlist">${fs.map(f => `<label style="justify-content:space-between"><span>${esc(f.nome)}</span><input type="checkbox" name="k" value="${esc(f.id)}"${fs.length === 1 ? ' checked' : ''}></label>`).join('')}</div><div class="erro"></div>
+    <div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Gerar código</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro');
+    const ids = [...e.target.querySelectorAll('input[name=k]:checked')].map(i => i.value);
+    if (!ids.length) { er.textContent = 'Marque pelo menos um filho.'; return; }
+    try { const c = await rpc('bag3r_convite_resp', { p_criancas: ids }); d.remove(); mostrarConviteResp(c, fs.filter(f => ids.includes(f.id)).map(f => f.nome)); }
+    catch (e2) { er.textContent = ferr(e2); }
+  };
+}
+async function responsaveisDialog(f, depois) {
+  let L; try { L = await rpc('bag3r_responsaveis_de', { p_crianca: f.id }) || []; } catch (e) { toast(ferr(e)); return; }
+  const d = dialog(`<h3>Responsáveis de ${esc(f.nome)}</h3>
+    <div class="mlist">${L.map(r => `<label style="justify-content:space-between"><span>${esc(r.nome || 'Conta sem nome')}${r.eu ? ' (você)' : ''}</span>${L.length > 1 ? `<button class="btn sec" data-rm="${esc(r.id)}" data-n="${esc(r.nome || '')}" style="min-height:34px;color:var(--err)">Tirar</button>` : ''}</label>`).join('')}</div>
+    <p class="small">${L.length > 1 ? 'Quem sai deixa de ver e de aprovar as coisas de ' + esc(f.nome) + '. Não dá para tirar o último responsável.' : 'Só você é responsável. Pode convidar a mãe/pai dele.'}</p>
+    <div class="menu1"><button data-add>Adicionar outro responsável para ${esc(f.nome)}</button><button data-x>Fechar</button></div>`);
+  d.querySelector('[data-add]').onclick = async () => { try { const c = await rpc('bag3r_convite_resp', { p_criancas: [f.id] }); d.remove(); mostrarConviteResp(c, [f.nome]); } catch (e) { toast(ferr(e)); } };
+  d.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    const eu = L.find(r => r.id === b.dataset.rm)?.eu;
+    confirmDlg(eu ? `Deixar de ser responsável de ${f.nome}?` : `Tirar ${b.dataset.n || 'essa pessoa'} dos responsáveis de ${f.nome}? Ela será avisada.`, async () => {
+      try { await rpc('bag3r_remover_responsavel', { p_crianca: f.id, p_resp: b.dataset.rm }); d.remove(); toast('Pronto.'); await carregarFamilia(true); if (depois) depois(); }
+      catch (e) { toast(ferr(e)); }
+    });
+  });
+}
+function usarCodigoRespDialog() {
+  const d = dialog(`<h3>Código de outro responsável</h3><p class="small">A mãe/pai da criança gerou um código em <b>Família › Convidar outro responsável</b>. Digite aqui para passar a acompanhar a criança também.</p>
+    <form><label class="field"><span>Código</span><input class="inp" name="c" autocomplete="off" required style="text-transform:uppercase"></label><div class="erro"></div>
+    <div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Usar código</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro');
+    try {
+      const r = await rpc('bag3r_usar_convite_resp', { p_codigo: e.target.c.value.trim().toUpperCase() });
+      if (!r || !r.ok) { er.textContent = 'Código inválido, vencido ou já usado.'; return; }
+      d.remove(); toast(`Agora você também é responsável de ${(r.filhos || []).join(', ')}.`, 5000); await carregarFamilia(true); painelFamilia();
+    } catch (e2) { er.textContent = ferr(e2); }
+  };
 }
 function vincularDialog() {
   const d = dialog(`<h3>Vincular filho</h3><p class="small">No aparelho da criança, a tela “Aguardando responsável” tem o botão <b>Gerar código</b>. Digite aqui o nome dela no Bag3r e o código que apareceu.</p>
