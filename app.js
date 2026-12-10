@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.0.1';
+const VERSAO = '7.0.2';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -257,6 +257,7 @@ async function ingest(b) {
   }
   if (!chatId) return;
   if (b.t === 'del') {
+    if (ehCrianca()) return; // no aparelho de uma criança nenhuma mensagem é apagada
     const m = await get('msgs', b.ref);
     if (m && m.from === b.from) { Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); if (CUR === m.chat) renderMsgs(); }
     return;
@@ -584,8 +585,8 @@ function msgMenu(m, c) {
     ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
     ${ehCrianca() && !c.resp && !m.mine && !m.deleted && !['sys', 'calllog', 'gsys'].includes(m.t) ? '<button data-a="mostrar">Mostrar pro meu responsável</button>' : ''}
     ${m.t === 'sticker' && m.media && !m.deleted ? '<button data-a="sv">Salvar nas minhas figurinhas</button>' : ''}
-    <button data-a="me" class="perigo">Apagar para mim</button>
-    ${canAll ? '<button data-a="all" class="perigo">Apagar para todos</button>' : ''}
+    ${ehCrianca() ? '' : '<button data-a="me" class="perigo">Apagar para mim</button>'}
+    ${canAll && !ehCrianca() ? '<button data-a="all" class="perigo">Apagar para todos</button>' : ''}
     <button data-x>Cancelar</button></div>`);
   d.onclick = async e => {
     const a = e.target.dataset.a; if (!a && !e.target.closest('[data-x]') && e.target !== d) return; d.remove(); if (!a) return;
@@ -593,8 +594,8 @@ function msgMenu(m, c) {
     if (a === 'mostrar') mostrarProResp(c, [m]);
     if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
     if (a === 'sv') { const bl = await get('blobs', m.media.blob); if (bl) { await saveSticker(bl); toast('Figurinha salva.'); } }
-    if (a === 'me') { await delKey('msgs', m.id); renderMsgs(); }
-    if (a === 'all') {
+    if (a === 'me' && !ehCrianca()) { await delKey('msgs', m.id); renderMsgs(); }
+    if (a === 'all' && !ehCrianca()) {
       try { await sendBody(c, { id: crypto.randomUUID(), t: 'del', ref: m.id }); Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); renderMsgs(); }
       catch (er) { toast(er.message); }
     }
@@ -848,7 +849,7 @@ $('#bMenu').onclick = async () => {
   const d = dialog(`<h3>${esc(dn(c))}</h3>${!c.group && c.alias ? `<p class="small" style="margin:-6px 0 10px">Nome no Bag3r: ${esc(c.name)}</p>` : ''}<div class="menu1">
     ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="alias">Salvar como…</button><button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(dn(c))}</button>`}
     ${ehCrianca() && !c.resp ? '<button data-a="mostrar">Mostrar esta conversa pro meu responsável</button>' : ''}
-    <button data-a="clr" class="perigo">Apagar conversa</button>
+    ${ehCrianca() ? '' : '<button data-a="clr" class="perigo">Apagar conversa</button>'}
     ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
     <button data-x>Fechar</button></div>`);
   d.onclick = async e => {
@@ -860,7 +861,7 @@ $('#bMenu').onclick = async () => {
     if (a === 'add') addMembers(c);
     if (a === 'ren') renameGroup(c);
     if (a === 'rem') removeMember(c);
-    if (a === 'clr') confirmDlg('Apagar todas as mensagens desta conversa neste aparelho?', async () => { for (const m of await byChat(c.id)) await delKey('msgs', m.id); c.preview = ''; await put('contacts', c); renderMsgs(); renderList(); });
+    if (a === 'clr' && !ehCrianca()) confirmDlg('Apagar todas as mensagens desta conversa neste aparelho?', async () => { for (const m of await byChat(c.id)) await delKey('msgs', m.id); c.preview = ''; await put('contacts', c); renderMsgs(); renderList(); });
     if (a === 'sair') confirmDlg(`Sair do grupo "${c.name}"?`, async () => {
       try { await sendBody(c, { id: crypto.randomUUID(), t: 'gleave' }); } catch {}
       c.left = true; c.members = (c.members || []).filter(m => m.id !== ME.uid); await put('contacts', c);
@@ -1368,6 +1369,7 @@ const REGRAS = [
   ['Respeito sempre', 'Nada de ofensas, ameaças ou conteúdo que constranja alguém.'],
   ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
   ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala e definem horários. Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
+  ['Mensagens não são apagadas', 'Na conta de criança nenhuma mensagem pode ser apagada: pense antes de enviar.'],
 ];
 const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
 async function showRules(primeira) {
