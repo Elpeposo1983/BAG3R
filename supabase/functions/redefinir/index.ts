@@ -1,5 +1,6 @@
 // Bag3r: define uma senha nova para quem esqueceu a sua.
-// Pode: o responsável da criança, ou o responsável administrador.
+// Pode: o responsável da criança; o administrador só redefine a senha de responsáveis.
+// O dono da conta (e os responsáveis, se for criança) recebe um aviso.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -29,5 +30,6 @@ Deno.serve(async (req) => {
   if (pode.error || pode.data !== true) return json({ erro: 'apenas_responsavel' }, 403);
   const r = await admin.auth.admin.updateUserById(u.data as string, { password });
   if (r.error) return json({ erro: 'falhou' }, 400);
+  await admin.rpc('bag3r_aviso_senha', { p_alvo: u.data, p_por: who.data.user.id }); // a pessoa (e os responsáveis) ficam sabendo
   return json({ ok: true });
 });

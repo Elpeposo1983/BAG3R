@@ -10,4 +10,5 @@ $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261210_controle_parental
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261211_relatorio_alertas.sql 2>&1 | grep -v NOTICE || true
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261212_chamada_video.sql 2>&1 | grep -v NOTICE || true
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261213_permissoes.sql 2>&1 | grep -v NOTICE || true
+$P -d bag3r_teste -v ON_ERROR_STOP=1 -f ../migrations/20261214_correcoes.sql 2>&1 | grep -v NOTICE || true
 $P -d bag3r_teste -v ON_ERROR_STOP=1 -f controle_parental.sql 2>&1 | grep -E "ok -|FALHOU|ERROR"

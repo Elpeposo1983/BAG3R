@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
   const secret = req.headers.get('x-aviso') ?? '';
   if (!secret) return new Response('nao_autorizado', { status: 401 });
   let body: any; try { body = await req.json(); } catch { return new Response('json', { status: 400 }); }
-  const alerta = ['alerta', 'relatorio', 'chamada'].includes(body.tipo);
+  const alerta = ['alerta', 'relatorio', 'chamada', 'aviso'].includes(body.tipo);
   const alvos = alerta
     ? await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device, p_alerta: true })
     : await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device });

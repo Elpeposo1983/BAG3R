@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.3.0';
+const VERSAO = '7.4.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -32,7 +32,14 @@ if (!window.supabase) {
   document.body.innerHTML = '<div style="padding:40px;font:16px system-ui;text-align:center">Sem internet para iniciar o Bag3r.<br><br><button onclick="location.reload()" style="padding:10px 18px">Tentar de novo</button></div>';
   throw new Error('supabase-js indisponível');
 }
-const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'bag3r-sessao' } });
+// 7.4: link de recuperação do administrador (chega por e-mail). Lido antes de criar o cliente e tirado da barra de endereço.
+const RECUPERAR = (() => {
+  const q = new URLSearchParams(location.search); if (!q.has('recuperar')) return null;
+  const h = new URLSearchParams(location.hash.slice(1));
+  const r = { tok: h.get('access_token') || '', err: h.get('error_description') || q.get('error_description') || '' };
+  history.replaceState(null, '', location.pathname); return r;
+})();
+const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'bag3r-sessao' } });
 
 /* ---------- banco local (IndexedDB, um por conta) ---------- */
 let DB = null;
@@ -302,6 +309,7 @@ async function addSys(c, text, ts, t = 'sys') {
 }
 function preview(m, c, bare) {
   if (m.deleted) return 'Mensagem apagada';
+  if (m.denunciada) return 'Mensagem denunciada';
   const who = !bare && m.mine ? 'Você: ' : '';
   if (m.t === 'img') return who + '📷 Foto';
   if (m.t === 'audio') return who + '🎤 Áudio';
@@ -517,6 +525,7 @@ async function msgEl(m, c, byId, answered) {
   el.className = 'm ' + (m.mine ? 'me' : 'them') + (m.t === 'sticker' && !m.deleted ? ' stk' : '');
   if (c.group && !m.mine) { const w = document.createElement('span'); w.className = 'who2'; w.style.color = color(m.from); w.textContent = ALIAS.get(m.from) || m.fromName || '?'; el.appendChild(w); }
   if (m.deleted) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem apagada')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
+  if (m.denunciada) { el.classList.add('del'); el.appendChild(document.createTextNode('🚫 Mensagem denunciada e escondida')); el.appendChild(stamp(m, c)); bindMenu(el, m, c); return el; }
   if (m.reply) {
     const q = document.createElement('div'); q.className = 'q';
     q.innerHTML = `<b>${esc(m.reply.name === ME.username ? 'Você' : m.reply.name)}</b>${esc(m.reply.text)}`;
@@ -578,14 +587,32 @@ function msgMenu(m, c) {
     ${!m.deleted && !c.blocked && !c.left ? '<button data-a="rep">Responder</button>' : ''}
     ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
     ${ehCrianca() && !c.resp && !m.mine && !m.deleted && !['sys', 'calllog', 'gsys'].includes(m.t) ? '<button data-a="mostrar">Mostrar pro meu responsável</button>' : ''}
-    ${m.t === 'sticker' && m.media && !m.deleted ? '<button data-a="sv">Salvar nas minhas figurinhas</button>' : ''}
+    ${m.t === 'sticker' && m.media && !m.deleted && !m.denunciada ? '<button data-a="sv">Salvar nas minhas figurinhas</button>' : ''}
+    ${!c.resp && !m.mine && !m.deleted && !m.denunciada && !['sys', 'calllog', 'gsys'].includes(m.t) ? '<button data-a="den" class="perigo">Denunciar e esconder</button>' : ''}
     <button data-x>Cancelar</button></div>`);
   d.onclick = async e => {
     const a = e.target.dataset.a; if (!a && !e.target.closest('[data-x]') && e.target !== d) return; d.remove(); if (!a) return;
     if (a === 'rep') setReply(m, c);
     if (a === 'mostrar') mostrarProResp(c, [m]);
+    if (a === 'den') denunciar(m, c);
     if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
     if (a === 'sv') { const bl = await get('blobs', m.media.blob); if (bl) { await saveSticker(bl); toast('Figurinha salva.'); } }
+  };
+}
+
+/* 7.4: denunciar e esconder (o texto fica guardado só neste aparelho, escondido; fotos, vídeos e áudios são apagados) */
+function denunciar(m, c) {
+  const quem = m.fromName || dn(c);
+  const d = dialog(`<h3>Denunciar mensagem</h3><p>A mensagem de <b>${esc(quem)}</b> vai sumir da conversa e ${ehCrianca() ? 'seus responsáveis' : 'os responsáveis'} e os de ${esc(quem)} serão avisados. O conteúdo não é enviado para ninguém.</p>
+    <p class="small">Recebeu algo que deu medo, vergonha ou que pediu segredo? Denuncie e converse com um adulto de confiança. Você não fez nada de errado.</p>
+    <div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="ok" style="background:var(--err)">Denunciar e esconder</button></div>`);
+  d.querySelector('#ok').onclick = async () => {
+    d.remove();
+    try { await rpc('bag3r_denunciar', { p_outro: m.from || c.id }); } catch (e) { toast(ferr(e)); return; }
+    if (m.media && m.media.blob && m.t !== 'sticker') { try { await delKey('blobs', m.media.blob); } catch {} m.media = { ...m.media, blob: null }; }
+    m.denunciada = true; await put('msgs', m);
+    if (CUR === c.id) renderMsgs();
+    toast('Mensagem escondida. Os responsáveis foram avisados.', 4500);
   };
 }
 
@@ -918,11 +945,13 @@ $('#bCfg').onclick = async () => {
   ${ehResp() || ME.admin ? '<button data-a="reset">Redefinir a senha de um filho</button><button data-a="nomeadm">Mudar o nome de um filho</button>' : ''}
   ${ME.admin ? '<button data-a="inv">Convites em lote (antigos)</button>' : ''}
   <button data-a="regras">Regras do Bag3r</button>
+  <button data-a="aps">Aparelhos conectados</button>
   <button data-a="bk">Fazer backup cifrado</button>
   <button data-a="rs">Restaurar backup</button>
   <button data-a="out" class="perigo">Sair desta conta</button>
+  <button data-a="exc" class="perigo">Excluir minha conta</button>
   <button data-x>Fechar</button></div><input type="file" id="avIn" accept="image/*" hidden>`);
-  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ fam: painelFamilia, amigos: meusAmigos, senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, nome: () => renameDialog(false), nomeadm: () => renameDialog(true), regras: () => showRules(false), sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
+  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ fam: painelFamilia, amigos: meusAmigos, senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, nome: () => renameDialog(false), nomeadm: () => renameDialog(true), regras: () => showRules(false), aps: aparelhosDialog, exc: () => excluirConta(null), sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
   d.querySelector('#avIn').onchange = async e => { const f = e.target.files[0]; d.remove(); if (f) setAvatar(f); };
 };
 async function setAvatar(file) {
@@ -960,6 +989,91 @@ function resetDialog(nome) {
     } catch { er.textContent = 'Sem conexão com o servidor.'; }
   };
 }
+/* 7.4: aparelhos conectados */
+async function aparelhosDialog() {
+  const { data, error } = await sb.from('devices').select('*').eq('user_id', ME.uid);
+  if (error) { toast('Sem conexão com o servidor.'); return; }
+  const L = (data || []).sort((a, b) => (a.id === K.dev ? -1 : b.id === K.dev ? 1 : Date.parse(b.last_seen || 0) - Date.parse(a.last_seen || 0)));
+  const d = dialog(`<h3>Aparelhos conectados</h3><p class="small" style="margin-top:-4px">Onde a sua conta está aberta. Não reconhece algum? Remova e troque a senha.</p>
+    <div class="mlist">${L.map(a => `<label style="justify-content:space-between"><span><b>${esc(PLAT[a.platform] || 'Outro')}</b>${a.id === K.dev ? ' · <b>este aparelho</b>' : ''}<br><span class="small">${a.created_at ? 'Desde ' + esc(new Date(a.created_at).toLocaleDateString('pt-BR')) + ' · ' : ''}visto ${esc(fmtVisto(a.last_seen))}</span></span>${a.id === K.dev ? '' : `<button class="btn sec" data-rm="${esc(a.id)}" style="min-height:34px">Remover</button>`}</label>`).join('')}</div>
+    <div class="row"><button class="btn" data-x>Fechar</button></div>`);
+  d.querySelectorAll('[data-rm]').forEach(b => b.onclick = e => { e.preventDefault(); confirmDlg('Remover esse aparelho? Ele sai da sua conta e para de receber mensagens. Os outros aparelhos também vão precisar entrar de novo.', async () => {
+    const { error: er } = await sb.from('devices').delete().eq('id', b.dataset.rm).eq('user_id', ME.uid);
+    if (er) { toast('Não consegui remover.'); return; }
+    try { await sb.auth.signOut({ scope: 'others' }); } catch {}
+    d.remove(); toast('Aparelho removido. Se não era você, troque a sua senha agora.', 5000); aparelhosDialog();
+  }); });
+}
+
+/* 7.4: excluir conta (LGPD). alvo null = a própria conta; ou o id de um filho (só o responsável). */
+const ERR_EXCLUIR = {
+  peca_ao_responsavel: 'Quem exclui a conta de uma criança é o responsável dela, em Ajustes → Família.',
+  ultimo_responsavel: 'Você é o único responsável de uma criança. Convide o outro responsável ou exclua a conta da criança antes.',
+  ultimo_admin: 'Você é o único administrador do Bag3r. Passe a administração para outro responsável antes.',
+  nao_autorizado: 'Você não pode excluir essa conta.',
+};
+function excluirConta(f) {
+  if (!f && ehCrianca()) { dialog(`<h3>Excluir minha conta</h3><p>${ERR_EXCLUIR.peca_ao_responsavel}</p><div class="row"><button class="btn" data-x>Entendi</button></div>`); return; }
+  const nome = f ? f.nome : ME.username;
+  const d = dialog(`<h3>Excluir ${f ? 'a conta de ' + esc(nome) : 'minha conta'}</h3>
+    <p>Isso apaga do servidor a conta de <b>${esc(nome)}</b>: nome, aparelhos, amizades, horários, relatórios e avisos. Não dá para desfazer.</p>
+    <p class="small">As conversas ficam só nos aparelhos. ${f ? `As do aparelho de ${esc(nome)} somem quando ele abrir o app (a conta não existe mais).` : 'As deste aparelho também serão apagadas.'}</p>
+    <form><label class="field"><span>Para confirmar, digite EXCLUIR</span><input class="inp" name="c" autocomplete="off"></label><div class="erro"></div>
+    <div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn" style="background:var(--err)">Excluir</button></div></form>`);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault(); const er = e.target.querySelector('.erro');
+    if (e.target.c.value.trim().toUpperCase() !== 'EXCLUIR') { er.textContent = 'Digite EXCLUIR para confirmar.'; return; }
+    try {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch(SB_URL + '/functions/v1/excluir', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_KEY, Authorization: 'Bearer ' + (data.session && data.session.access_token) }, body: JSON.stringify(f ? { alvo: f.id } : {}) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { er.textContent = ERR_EXCLUIR[j.erro] || 'Não consegui excluir. Tente de novo.'; return; }
+    } catch { er.textContent = 'Sem conexão com o servidor.'; return; }
+    d.remove();
+    if (f) { toast(`A conta de ${nome} foi excluída.`, 4500); painelFamilia(); return; }
+    try { if (CH) await sb.removeChannel(CH); } catch {}
+    try { DB && DB.close(); indexedDB.deleteDatabase('bag3r-' + ME.uid); } catch {}
+    try { localStorage.removeItem('bag3r-sessao'); } catch {}
+    try { await sb.auth.signOut({ scope: 'local' }); } catch {}
+    alert('Sua conta foi excluída.'); location.reload();
+  };
+}
+
+/* 7.4: recuperar o acesso de administrador pelo e-mail de recuperação */
+const ERR_REC = { link_invalido: 'O link ou o código venceu. Peça outro.', nao_e_admin: 'Não encontrei nenhum administrador com esse nome.', senha_curta: 'A senha precisa ter pelo menos 8 caracteres.', envio_falhou: 'O servidor não conseguiu mandar o e-mail agora. Tente daqui a alguns minutos.', dados_incompletos: 'Preencha tudo.' };
+async function chamarRecuperar(body) {
+  const r = await fetch(SB_URL + '/functions/v1/recuperar', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_KEY }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.erro || 'falhou'); return j;
+}
+function recuperarDialog(tok) {
+  const form = `<form id="rf">${tok ? '' : '<label class="field"><span>Código que chegou no e-mail (se tiver)</span><input class="inp" name="cod" inputmode="numeric" autocomplete="one-time-code"></label>'}
+    <label class="field"><span>Nome do administrador no Bag3r</span><input class="inp" name="u" required autocomplete="username"></label>
+    <label class="field"><span>Senha nova</span><div class="pw"><input class="inp" name="p" type="password" minlength="8" required autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
+    <label class="field"><span>Repita a senha nova</span><div class="pw"><input class="inp" name="p2" type="password" required autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
+    <div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Salvar senha nova</button></div></form>`;
+  const d = dialog(tok ? `<h3>Recuperar acesso de administrador</h3><p class="small">Link confirmado. Escolha a senha nova.</p>${form}`
+    : `<h3>Esqueci a senha de administrador</h3><p class="small">Só para o responsável administrador. Vamos mandar um link para o e-mail de recuperação cadastrado no servidor. Abra o link <b>neste aparelho</b>.</p><div class="erro" id="re"></div><div class="row"><button class="btn sec" data-x>Cancelar</button><button class="btn" id="env">Mandar o e-mail</button></div><div id="rp" hidden>${form}</div>`);
+  const ligar = () => {
+    d.querySelector('#rf').onsubmit = async e => {
+      e.preventDefault(); const f = e.target, er = f.querySelector('.erro');
+      if (f.p.value !== f.p2.value) { er.textContent = 'As senhas não são iguais.'; return; }
+      const body = { acao: 'confirmar', usuario: normNome(f.u.value), senha: f.p.value };
+      if (tok) body.token = tok; else { body.codigo = (f.cod.value || '').replace(/\D/g, ''); if (!body.codigo) { er.textContent = 'Abra o link do e-mail neste aparelho ou digite o código.'; return; } }
+      try { await chamarRecuperar(body); } catch (x) { er.textContent = ERR_REC[x.message] || 'Não consegui. Tente de novo.'; return; }
+      d.remove(); $('#aUser').value = body.usuario; $('#aPass').value = ''; setMode(false);
+      toast('Senha nova salva. Entre com ela.', 5000);
+    };
+  };
+  if (tok) { ligar(); return; }
+  d.querySelector('#env').onclick = async () => {
+    const b = d.querySelector('#env'); b.disabled = true; d.querySelector('#re').textContent = '';
+    try { const j = await chamarRecuperar({ acao: 'enviar' }); b.parentElement.hidden = true; d.querySelector('#rp').hidden = false; d.querySelector('#rp').insertAdjacentHTML('afterbegin', `<p>E-mail enviado para <b>${esc(j.para)}</b>. Abra o link neste aparelho (a tela de senha nova abre sozinha) ou digite o código, se o e-mail trouxer um.</p>`); ligar(); }
+    catch (x) { b.disabled = false; d.querySelector('#re').textContent = ERR_REC[x.message] || 'Não consegui mandar o e-mail agora.'; }
+  };
+}
+$('#aRec').onclick = () => recuperarDialog(null);
+if (RECUPERAR) setTimeout(() => { if (RECUPERAR.tok) recuperarDialog(RECUPERAR.tok); else toast('O link de recuperação venceu ou já foi usado. Peça outro.', 6000); }, 300);
+
 async function logout() { try { if (CH) await sb.removeChannel(CH); await sb.auth.signOut(); } catch {} location.reload(); }
 
 /* ---------- 6.2: presença, avisos, recibos, digitando, arquivos, transferência, grupos, busca ---------- */
@@ -1255,6 +1369,7 @@ function attachMenu() {
     if (a === 'f') { $('#fPic').click(); return; }
     const c = await get('contacts', CUR); if (!c) return;
     if (c.blocked || c.left) { toast(c.blocked ? 'Desbloqueie para enviar.' : 'Você não faz mais parte deste grupo.'); return; }
+    if (a === 'l' && !pode('localizacao')) { toast('Enviar localização não foi liberado pelo seu responsável.'); return; }
     ({ s: stickerPicker, l: sendLocation, p: pollDialog })[a](c);
   };
 }
@@ -1293,6 +1408,7 @@ async function stickerPicker(c) {
 
 /* localização */
 function sendLocation(c) {
+  if (!pode('localizacao')) { toast('Enviar localização não foi liberado pelo seu responsável.'); return; }
   if (!navigator.geolocation) { toast('Este aparelho não informa a localização.'); return; }
   toast('Pegando sua localização…', 8000);
   navigator.geolocation.getCurrentPosition(p => {
@@ -1374,6 +1490,7 @@ const REGRAS = [
   ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
   ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala, definem horários e o que fica liberado (como a câmera nas chamadas e criar figurinhas). Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
   ['Nada de print nas chamadas', 'Não tire print nem grave as videochamadas. A imagem dos seus amigos é deles. Toda videochamada mostra o seu nome e a hora na tela, e os responsáveis são avisados quando uma videochamada começa.'],
+  ['Viu algo ruim? Denuncie', 'Segure o dedo na mensagem e toque em “Denunciar e esconder”. Ela some da tela e os responsáveis são avisados. Ninguém pode pedir segredo para você aqui.'],
   ['Mensagens não são apagadas', 'No Bag3r ninguém apaga nem muda mensagens, nem as crianças nem os responsáveis: pense antes de enviar.'],
 ];
 const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
@@ -1575,6 +1692,7 @@ const FERR = {
   nao_e_seu_filho: 'Essa criança não está ligada a você.', codigo_invalido: 'Código vencido ou travado. Peça para a criança gerar outro.',
   convites_demais: 'Você já tem 10 convites sem usar. Espere usarem ou vencerem.', ultimo_responsavel: 'Você é o único responsável dessa criança.',
   conta_nao_ativa: 'A conta ainda não foi liberada por um responsável.', regras_invalidas: 'Horários inválidos.',
+  pedidos_demais: 'Muitos pedidos de amizade hoje. Tente de novo amanhã.', denuncias_demais: 'Muitas denúncias em pouco tempo. Fale direto com um responsável.',
 };
 const ferr = e => { const m = String((e && e.message) || e || ''); const k = Object.keys(FERR).find(x => m.includes(x)); return k ? FERR[k] : 'Sem conexão com o servidor.'; };
 async function rpc(n, a) { const { data, error } = await sb.rpc(n, a); if (error) throw error; return data; }
@@ -1622,7 +1740,7 @@ async function carregarFamilia(force) {
   }
   renderList();
   aplicarFamilia();
-  if (ehResp() && FAM.alertas > 0 && !ALERTA_ABRINDO && !$('#dAlertas')) { ALERTA_ABRINDO = true; alertasDialog().finally(() => { ALERTA_ABRINDO = false; }); }
+  if (FAM.alertas > 0 && !ALERTA_ABRINDO && !$('#dAlertas')) { ALERTA_ABRINDO = true; alertasDialog().finally(() => { ALERTA_ABRINDO = false; }); }
   return FAM;
 }
 
@@ -1764,16 +1882,17 @@ async function onRelatorio(b, mine) {
 
 /* ----- responsável: alertas e relatório do dia ----- */
 let ALERTA_ABRINDO = false;
+const ICONE_ALERTA = { chamada: '📹 ', denuncia: '🚩 ', aparelho: '📱 ', senha: '🔑 ', conta: '👤 ' };
 const TXT_ALERTA = n => `O botão “Mostrar pro responsável” foi acionado em uma conversa de que ${n ? esc(n) : 'seu filho'} faz parte.`;
 const dataHora = ts => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 async function alertasDialog() {
   let L; try { L = await rpc('bag3r_alertas'); } catch { return; }
   const novos = (L || []).filter(a => !a.lido);
   if (!novos.length) return;
-  if (document.hidden) notify('Bag3r · aviso para responsável', novos[0].texto || 'Há um aviso novo para você no Bag3r.');
-  const d = dialog(`<div id="dAlertas"><h3>📣 Aviso para responsável</h3>
-    ${novos.map(a => `<div class="regbox"><p style="margin:0">${a.tipo === 'chamada' ? '📹 ' : ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
-    ${novos.some(a => a.tipo !== 'chamada') ? `<p class="small">No “Mostrar pro responsável”, o Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>` : ''}
+  if (document.hidden) notify(ehResp() ? 'Bag3r · aviso para responsável' : 'Bag3r · aviso', novos[0].texto || 'Há um aviso novo para você no Bag3r.');
+  const d = dialog(`<div id="dAlertas"><h3>📣 ${ehResp() ? 'Aviso para responsável' : 'Aviso do Bag3r'}</h3>
+    ${novos.map(a => `<div class="regbox"><p style="margin:0">${ICONE_ALERTA[a.tipo] || ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
+    ${novos.some(a => a.tipo === 'mostrar') ? `<p class="small">No “Mostrar pro responsável”, o Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>` : ''}
     <div class="row"><button class="btn" data-x>Entendi</button></div></div>`);
   try { await rpc('bag3r_alertas_lidos'); FAM.alertas = 0; } catch {}
   return d;
@@ -1837,6 +1956,7 @@ async function painelFamilia() {
       <div class="mlist">
         <label style="justify-content:space-between"><span>📹 Câmera nas videochamadas<br><span class="small">Desligada: só ligação de voz.</span></span><input type="checkbox" data-perm="camera"${(f.permissoes || {}).camera !== false ? ' checked' : ''}></label>
         <label style="justify-content:space-between"><span>💟 Criar figurinhas e enviar GIFs<br><span class="small">Desligado: só as figurinhas prontas do Bag3r.</span></span><input type="checkbox" data-perm="figurinhas"${(f.permissoes || {}).figurinhas !== false ? ' checked' : ''}></label>
+        <label style="justify-content:space-between"><span>📍 Enviar a localização<br><span class="small">Desligado: não consegue mandar onde está.</span></span><input type="checkbox" data-perm="localizacao"${(f.permissoes || {}).localizacao !== false ? ' checked' : ''}></label>
       </div>
       <p class="small" style="margin:10px 0 4px"><b>Horário de uso:</b> ${(f.horarios || []).length ? f.horarios.map(r => 'bloqueado ' + esc(regraTxt(r))).join('; ') : 'sem limite'}</p>
       <div class="row" style="justify-content:flex-start">
@@ -1845,13 +1965,14 @@ async function painelFamilia() {
         <button class="btn sec" data-a="amizade">Pedir amizade por ele</button>
         <button class="btn sec" data-a="senha">Nova senha</button>
         ${f.status === 'ativo' ? '<button class="btn sec" data-a="pausar">Pausar conta</button>' : f.status === 'suspenso' ? '<button class="btn" data-a="reativar">Reativar conta</button>' : ''}
+        <button class="btn sec" data-a="excluir" style="color:var(--err)">Excluir conta</button>
       </div></div>`;
   };
   const d = dialog(`<h3>Família</h3>
     <p class="small" style="margin-top:-4px">Você vê com quem seus filhos falam e quando usam o Bag3r. O conteúdo das mensagens continua cifrado: nem você nem o servidor conseguem ler.</p>
     ${pedidos.length ? `<div class="regbox"><b>Pedidos de amizade (${pedidos.length})</b>${pedidos.map(({ f, a }) => `<div class="ped"><p style="margin:0 0 6px"><b>${esc(f.nome)}</b> e <b>${esc(a.nome)}</b> querem ser amigos.<br><span class="small">Pedido por ${esc(a.pedido_por)} · Responsáveis de ${esc(a.nome)}: ${esc((a.responsaveis_do_outro || []).join(', ') || 'nenhum')}${a.ok_outro_lado ? ' · já aprovado do outro lado' : ''}</span></p>
        <div class="row" style="justify-content:flex-start"><button class="btn" data-ap="${esc(f.id)}|${esc(a.id)}">Aprovar</button><button class="btn sec" data-rc="${esc(f.id)}|${esc(a.id)}">Recusar</button></div></div>`).join('')}</div>` : ''}
-    ${alertas.length ? `<details class="regbox"><summary style="cursor:pointer"><b>📣 Avisos para responsáveis (${alertas.length})</b></summary>${alertas.slice(0, 15).map(a => `<p class="small" style="margin:6px 0 0">${esc(dataHora(a.em))} · ${a.tipo === 'chamada' ? '📹 ' : ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p>`).join('')}</details>` : ''}
+    ${alertas.length ? `<details class="regbox"><summary style="cursor:pointer"><b>📣 Avisos para responsáveis (${alertas.length})</b></summary>${alertas.slice(0, 15).map(a => `<p class="small" style="margin:6px 0 0">${esc(dataHora(a.em))} · ${ICONE_ALERTA[a.tipo] || ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p>`).join('')}</details>` : ''}
     ${fs.length ? (await Promise.all(fs.map(card))).join('') : '<p class="small">Nenhuma criança ligada a você ainda. Use <b>Convidar meu filho</b> ou <b>Vincular filho</b> abaixo.</p>'}
     <div class="menu1" style="margin-top:12px">
       <button data-g="crianca">Convidar meu filho (código de convite)</button>
@@ -1871,7 +1992,7 @@ async function painelFamilia() {
   d.querySelectorAll('[data-des]').forEach(b => b.onclick = e => { e.preventDefault(); const f = fam(b); confirmDlg(`Desfazer a amizade de ${f.nome} com ${b.dataset.n}? Eles não vão mais conseguir conversar.`, async () => { try { await rpc('bag3r_responder_amizade', { p_crianca: f.id, p_outro: b.dataset.des, p_aprovar: false }); reabrir(); } catch (er) { toast(ferr(er)); } }); });
   d.querySelectorAll('[data-perm]').forEach(cb => cb.onchange = async () => {
     const f = fam(cb), k = cb.dataset.perm, v = cb.checked;
-    try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${k === 'camera' ? 'Câmera nas videochamadas' : 'Criar figurinhas e GIFs'} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
+    try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${{ camera: 'Câmera nas videochamadas', figurinhas: 'Criar figurinhas e GIFs', localizacao: 'Enviar a localização' }[k]} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
     catch (e) { cb.checked = !v; toast(ferr(e)); }
   });
   d.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
@@ -1882,6 +2003,7 @@ async function painelFamilia() {
     if (a === 'pausar') confirmDlg(`Pausar a conta de ${f.nome}? Enquanto estiver pausada, só vai conseguir falar com os responsáveis.`, () => status('suspenso'));
     if (a === 'horario') { d.remove(); horariosDialog(f); }
     if (a === 'relatorio') relatorioDialog(f);
+    if (a === 'excluir') { d.remove(); excluirConta(f); }
     if (a === 'senha') { d.remove(); resetDialog(f.nome); }
     if (a === 'amizade') {
       const dd = dialog(`<h3>Pedir amizade por ${esc(f.nome)}</h3><form><label class="field"><span>Nome da outra criança no Bag3r</span><input class="inp" name="u" autocomplete="off"></label><p class="small">O seu lado já fica aprovado. Falta o responsável da outra criança aprovar.</p><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Pedir</button></div></form>`);

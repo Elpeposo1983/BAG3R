@@ -5,7 +5,7 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - Versão para celular e navegador: https://elpeposo1983.github.io/BAG3R/
 - O servidor (Supabase) apenas repassa mensagens cifradas; o histórico fica em cada aparelho.
 
-## Controle parental (versão 7.3)
+## Controle parental (versão 7.4)
 
 - Toda conta é de **criança** ou de **responsável**. Uma criança só começa a usar o app depois que um responsável aprova ou vincula a conta.
 - Para duas crianças conversarem, um responsável de cada lado aprova a amizade. O servidor recusa qualquer mensagem fora dessas regras.
@@ -17,4 +17,13 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - **Permissões** (7.3): no painel Família o responsável liga ou desliga, para cada filho, a câmera nas videochamadas (desligada: só ligação de voz; o servidor também recusa) e criar figurinhas com foto e enviar GIFs (desligado: só as figurinhas prontas). Sem escolha, fica liberado.
 - **Salvar como**: apelido que só você vê para um amigo; o amigo não vê a mudança.
 - **Videochamada** (7.2): quando uma criança começa uma videochamada com outra criança, os responsáveis das duas recebem "<criança> iniciou uma chamada de vídeo com <outra criança>.". Durante a videochamada, o nome de quem está vendo e a hora aparecem como marca d'água na tela. O navegador não permite bloquear print de tela; a marca d'água identifica quem tirou um print.
+- **Segurança e privacidade** (7.4):
+  - **Denunciar e esconder**: segurando o dedo numa mensagem recebida. Ela some da tela; os responsáveis de quem denunciou, os de quem mandou (sem saber quem denunciou) e o administrador recebem um aviso. O conteúdo não sai do aparelho.
+  - **Aparelho novo**: quando a conta é aberta num aparelho novo, a própria pessoa é avisada e, se for criança, os responsáveis também. Em **Ajustes → Aparelhos conectados** dá para ver e remover aparelhos.
+  - Senha trocada por outra pessoa (responsável ou recuperação) gera aviso para o dono da conta.
+  - O administrador só redefine senha/nome de **responsáveis**; a senha de uma criança, só os responsáveis dela.
+  - **Excluir conta** (LGPD, art. 18): adultos em Ajustes; crianças pelo responsável, no painel Família. Apaga tudo no servidor.
+  - Limite de 20 pedidos de amizade por dia; permissão de **enviar localização** no painel.
+  - A biblioteca do Supabase agora vem junto com o app (`vendor-supabase.js`, supabase-js 2.120.0), sem depender de CDN.
+  - **Esqueci a senha de administrador** (tela de entrada): manda um link para o e-mail de recuperação guardado no cofre do servidor (não está no código).
 - O código do servidor fica em `supabase/` (migração, edge functions e testes: `supabase/testes/rodar.sh`).

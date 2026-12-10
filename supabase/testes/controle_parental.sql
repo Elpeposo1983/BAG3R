@@ -150,7 +150,7 @@ reset role;
 
 -- permissões: câmera e figurinhas (7.3)
 select pg_temp.como(:A); set role authenticated;
-select pg_temp.ok((public.bag3r_estado()->'permissoes') = '{"camera": true, "figurinhas": true}', 'sem escolha do responsável: tudo liberado');
+select pg_temp.ok((public.bag3r_estado()->'permissoes') = '{"camera": true, "figurinhas": true, "localizacao": true}', 'sem escolha do responsável: tudo liberado');
 do $$ begin perform public.bag3r_definir_permissao('00000000-0000-0000-0000-00000000000a', 'camera', false); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'criança não muda as próprias permissões'); end $$;
 reset role;
 select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
@@ -229,7 +229,8 @@ select pg_temp.ok((select envios from public.uso_diario where user_id = :A) >= 3
 select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
 do $$ begin perform public.bag3r_definir_horarios('00000000-0000-0000-0000-00000000000a', '[]'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'pai do João não muda horário do Lucas'); end $$;
 reset role;
-select pg_temp.ok(public.bag3r_pode_administrar((select id from u where n = 'P'), (select id from u where n = 'S')), 'admin pode redefinir qualquer um');
+select pg_temp.ok(not public.bag3r_pode_administrar((select id from u where n = 'P'), (select id from u where n = 'S')), 'admin NÃO redefine senha de criança de outra família');
+select pg_temp.ok(public.bag3r_pode_administrar((select id from u where n = 'P'), (select id from u where n = 'Q')), 'admin redefine senha de outro responsável');
 select pg_temp.ok(not public.bag3r_pode_administrar((select id from u where n = 'Q'), :A), 'pai do João não redefine senha do Lucas');
 select pg_temp.ok(public.bag3r_pode_administrar((select id from u where n = 'M'), :A), 'mãe redefine senha do Lucas');
 
@@ -241,4 +242,38 @@ reset role;
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;
 select jsonb_pretty(public.bag3r_painel());
 reset role;
+-- correções 7.4
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(public.bag3r_denunciar(:B) = 3, 'denúncia avisa pai e mãe do Lucas e o pai do João');
+do $$ begin perform public.bag3r_denunciar((select id from u where n = 'S')); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_pode', 'não denuncia quem não conhece'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+select pg_temp.ok(public.bag3r_alertas()->0->>'tipo' = 'denuncia' and public.bag3r_alertas()->0->>'texto' like 'Uma mensagem enviada por % foi denunciada por quem a recebeu.%', 'pai do João é avisado sem saber quem denunciou');
+reset role;
+insert into public.devices(user_id, public_key, platform) values (:A, 'pk-novo', 'ios');
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(public.bag3r_alertas()->0->>'tipo' = 'aparelho', 'Lucas é avisado do aparelho novo');
+reset role;
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select pg_temp.ok(public.bag3r_alertas()->0->>'texto' like 'A conta de % foi aberta em um aparelho novo (iPhone/iPad).', 'mãe é avisada do aparelho novo do Lucas');
+select pg_temp.ok((public.bag3r_definir_permissao(:A, 'localizacao', false)->>'localizacao') = 'false', 'mãe desliga a localização do Lucas');
+reset role;
+select pg_temp.como(:A); set role authenticated;
+do $$ declare n int := 0; begin
+  for i in 1..25 loop begin perform public.bag3r_pedir_amizade('Ninguem'); n := n + 1; exception when others then perform pg_temp.ok(sqlerrm = 'pedidos_demais', 'limite de pedidos de amizade por dia'); exit; end; end loop;
+  perform pg_temp.ok(n < 25, 'pedidos param antes de 25');
+end $$;
+reset role;
+select pg_temp.ok(public.bag3r_pode_excluir(:A, :A) = 'peca_ao_responsavel', 'criança não exclui a própria conta sozinha');
+select pg_temp.ok(public.bag3r_pode_excluir((select id from u where n = 'P'), :A) = 'ok', 'responsável exclui conta do filho');
+select pg_temp.ok(public.bag3r_pode_excluir((select id from u where n = 'Q'), :A) = 'nao_autorizado', 'pai do João não exclui o Lucas');
+select pg_temp.ok(public.bag3r_pode_excluir((select id from u where n = 'M'), (select id from u where n = 'M')) = 'ok', 'mãe pode excluir a própria conta (o Lucas tem outro responsável)');
+select pg_temp.ok(public.bag3r_pode_excluir((select id from u where n = 'Q'), (select id from u where n = 'Q')) = 'ultimo_responsavel', 'único responsável do João não sai sozinho');
+select pg_temp.ok(public.bag3r_pode_excluir((select id from u where n = 'P'), (select id from u where n = 'P')) = 'ultimo_admin', 'único administrador não exclui a conta');
+select pg_temp.ok(public.bag3r_admin_por_nome('Pedro Kahn') = (select id from u where n = 'P') and public.bag3r_admin_por_nome('Joao') is null, 'recuperação só vale para administrador');
+select public.bag3r_aviso_senha(:A, (select id from u where n = 'P'));
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(public.bag3r_alertas()->0->>'tipo' = 'senha', 'Lucas é avisado da troca de senha');
+reset role;
+
 rollback;
