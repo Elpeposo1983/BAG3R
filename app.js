@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.4';
+const VERSAO = '7.6.5';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -2071,7 +2071,7 @@ async function onRelatorio(b, mine) {
 
 /* ----- responsável: alertas e relatório do dia ----- */
 let ALERTA_ABRINDO = false;
-const ICONE_ALERTA = { chamada: '📹 ', denuncia: '🚩 ', aparelho: '📱 ', senha: '🔑 ', conta: '👤 ' };
+const ICONE_ALERTA = { chamada: '📹 ', denuncia: '🚩 ', aparelho: '📱 ', senha: '🔑 ', conta: '👤 ', amizade: '🤝 ' };
 const TXT_ALERTA = n => `O botão “Mostrar pro responsável” foi acionado em uma conversa de que ${n ? esc(n) : 'seu filho'} faz parte.`;
 const dataHora = ts => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 async function alertasDialog() {
@@ -2082,7 +2082,8 @@ async function alertasDialog() {
   const d = dialog(`<div id="dAlertas"><h3>📣 ${ehResp() ? 'Aviso para responsável' : 'Aviso do Bag3r'}</h3>
     ${novos.map(a => `<div class="regbox"><p style="margin:0">${ICONE_ALERTA[a.tipo] || ''}${a.texto ? esc(a.texto) : TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
     ${novos.some(a => a.tipo === 'mostrar') ? `<p class="small">No “Mostrar pro responsável”, o Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>` : ''}
-    <div class="row"><button class="btn" data-x>Entendi</button></div></div>`);
+    <div class="row">${ehResp() && novos.some(a => a.tipo === 'amizade') ? '<button class="btn sec" id="abrirFam">Ver pedidos de amizade</button>' : ''}<button class="btn" data-x>Entendi</button></div></div>`);
+  const af = d.querySelector('#abrirFam'); if (af) af.onclick = () => { d.remove(); painelFamilia(); };
   try { await rpc('bag3r_alertas_lidos'); FAM.alertas = 0; } catch {}
   return d;
 }
