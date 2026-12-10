@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.1';
+const VERSAO = '7.6.2';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -1080,7 +1080,7 @@ function resetDialog(nome) {
 }
 /* 7.4: aparelhos conectados */
 async function aparelhosDialog() {
-  const { data, error } = await sb.from('devices').select('*').eq('user_id', ME.uid);
+  const { data, error } = await sb.from('devices').select('id,platform,created_at,last_seen').eq('user_id', ME.uid);
   if (error) { toast('Sem conexão com o servidor.'); return; }
   const L = (data || []).sort((a, b) => (a.id === K.dev ? -1 : b.id === K.dev ? 1 : Date.parse(b.last_seen || 0) - Date.parse(a.last_seen || 0)));
   const d = dialog(`<h3>Aparelhos conectados</h3><p class="small" style="margin-top:-4px">Onde a sua conta está aberta. Não reconhece algum? Remova e troque a senha.</p>
