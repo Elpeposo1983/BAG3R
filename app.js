@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.5';
+const VERSAO = '7.6.6';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -54,6 +54,16 @@ const get = (n, k) => idb(st(n).get(k));
 const put = (n, v, k) => idb(k === undefined ? st(n, 'readwrite').put(v) : st(n, 'readwrite').put(v, k));
 const all = n => idb(st(n).getAll());
 const byChat = c => idb(st('msgs').index('chat').getAll(c));
+// Relógio do Bag3r = relógio do servidor. Aparelhos com hora errada (adiantada/atrasada) deixavam as
+// mensagens fora de ordem; agora toda mensagem usa a hora do servidor.
+let RELOGIO = 0;
+const agora = () => Date.now() + RELOGIO;
+async function acertarRelogio() {
+  try {
+    const t0 = Date.now(); const { data, error } = await sb.rpc('bag3r_agora'); const t1 = Date.now();
+    if (!error && data) { const srv = Date.parse(data); if (srv) RELOGIO = Math.round(srv - (t0 + t1) / 2); }
+  } catch {}
+}
 // altera uma mensagem dentro de uma única transação (evita que duas atualizações se apaguem)
 function patchMsg(id, fn) {
   return new Promise((ok, no) => {
@@ -182,6 +192,7 @@ async function signup(username, password, invite) {
 
 async function startSession(user, username) {
   if (!DB) DB = await openDB(user.id);
+  await acertarRelogio();
   await put('kv', { username }, 'me');
   K = await get('kv', 'keys');
   if (K) { // o aparelho ainda existe no servidor?
@@ -232,7 +243,7 @@ async function handle(env) {
     if (!dv || !(await verifyStr(dv.public_key, inner.b, inner.s))) throw new Error('assinatura inválida');
     const body = JSON.parse(inner.b);
     if (body.from !== dv.user_id || body.to !== K.dev) throw new Error('remetente inválido');
-    await ingest(body);
+    await ingest(body, env);
   } catch (e) {
     if (e && e.retry) { seen.delete(env.id); return; }
     console.warn('envelope descartado', e);
@@ -246,7 +257,7 @@ const cleanMembers = ms => Array.isArray(ms) ? ms.filter(x => x && typeof x.id =
 const cleanReply = r => r && typeof r.id === 'string' ? { id: r.id, name: String(r.name || '').slice(0, 20), text: String(r.text || '').slice(0, 120) } : null;
 const delKey = (n, k) => idb(st(n, 'readwrite').delete(k));
 
-async function ingest(b) {
+async function ingest(b, env) {
   if (typeof b.t !== 'string' || typeof b.id !== 'string') return;
   const mine = b.from === ME.uid;
   if (!mine) { const s = await get('contacts', b.from); if (s && s.blocked) return; }
@@ -286,7 +297,7 @@ async function ingest(b) {
   }
   if (!KEEP.includes(b.t)) return;
   if (await get('msgs', b.id)) return;
-  const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: +b.ts || Date.now(), t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
+  const m = { id: b.id, chat: chatId, from: b.from, fromName: String(b.name || '').slice(0, 20), mine, ts: (env && Date.parse(env.created_at)) || +b.ts || agora(), sts: +b.ts || undefined, t: b.t, text: String(b.text || '').slice(0, 8000), game: b.game, seed: b.seed | 0, score: b.score | 0, ref: b.ref, status: 'sent', reply: cleanReply(b.reply) };
   Object.assign(m, cleanExtra(b));
   if (['img', 'audio', 'video', 'file'].includes(b.t) || (b.t === 'sticker' && b.media)) m.media = await fetchMedia(b.media, b.t);
   if (!mine && ehCrianca() && !comMeuResp(chatId) && (m.t === 'msg' || m.t === 'poll')) {
@@ -317,7 +328,7 @@ async function fetchMedia(md, t) {
   return { blob: blobId, w: md.w | 0, h: md.h | 0, dur: +md.dur || 0, name: md.name ? cleanName(md.name) : undefined, size: +md.size || 0 };
 }
 async function addSys(c, text, ts, t = 'sys') {
-  const m = { id: crypto.randomUUID(), chat: c.id, from: '', mine: false, ts: +ts || Date.now(), t, text };
+  const m = { id: crypto.randomUUID(), chat: c.id, from: '', mine: false, ts: +ts || agora(), t, text };
   await put('msgs', m);
   c.last = Math.max(c.last || 0, m.ts); c.preview = text; await put('contacts', c);
   renderList(); if (CUR === c.id) renderMsgs();
@@ -365,7 +376,7 @@ async function recipients(chat, opts = {}) {
   return out;
 }
 function stampBody(chat, body) {
-  const full = { ...body, from: ME.uid, name: ME.username, ts: body.ts || Date.now() };
+  const full = { ...body, from: ME.uid, name: ME.username, ts: body.ts || agora() };
   if (chat.group) full.group = { id: chat.id, name: chat.name, members: chat.members, ts: chat.gts, owner: chat.owner };
   else { full.peer = chat.id; full.peerName = chat.name; }
   return full;
@@ -397,7 +408,7 @@ async function maybeSendProfile(chat) {
 async function sendLocal(chat, body, extra) {
   if (chat.blocked) { toast('Desbloqueie para enviar.'); return; }
   if (chat.left) { toast('Você saiu deste grupo.'); return; }
-  body.id = body.id || crypto.randomUUID(); body.ts = Date.now();
+  body.id = body.id || crypto.randomUUID(); body.ts = agora();
   const m = { id: body.id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts: body.ts, t: body.t, text: body.text || '', game: body.game, seed: body.seed, score: body.score, ref: body.ref, reply: body.reply || null, s: body.s, loc: body.loc, poll: body.poll, votes: body.poll ? {} : undefined, status: 'sending', ...(extra || {}) };
   await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = m.ts; c.preview = preview(m, c); await put('contacts', c);
@@ -419,7 +430,7 @@ async function sendMedia(chat, blob, t, meta) {
   if (chat.blocked) { toast('Desbloqueie para enviar.'); return; }
   if (chat.left) { toast('Você saiu deste grupo.'); return; }
   const blobId = crypto.randomUUID(); await put('blobs', blob, blobId);
-  const id = crypto.randomUUID(), ts = Date.now(), reply = takeReply();
+  const id = crypto.randomUUID(), ts = agora(), reply = takeReply();
   const m = { id, chat: chat.id, from: ME.uid, fromName: ME.username, mine: true, ts, t, text: '', media: { blob: blobId, ...meta }, reply, status: 'sending' };
   await put('msgs', m); if (CUR === chat.id) renderMsgs();
   try {
@@ -833,7 +844,7 @@ async function sendSignal(c, body, own) {
   const targets = own ? (await devicesById(ME.uid, true)).filter(d => d.device_id !== K.dev) : await recipients(c, { own: false });
   await deliver(targets, full);
 }
-async function addCallLog(c, text) { const cc = (await get('contacts', c.id)) || c; await addSys(cc, text, Date.now(), 'calllog'); }
+async function addCallLog(c, text) { const cc = (await get('contacts', c.id)) || c; await addSys(cc, text, agora(), 'calllog'); }
 function logCall(C, text) { if (!C || C.logged) return; C.logged = true; addCallLog(C.chat, text); }
 const durText = C => `${C.video ? 'Videochamada' : 'Ligação'} · ${fmt((Date.now() - C.t0) / 1000)}`;
 function cleanupCall() {
@@ -2275,6 +2286,7 @@ document.addEventListener('visibilitychange', async () => {
   if (CUR) { const c = await get('contacts', CUR); if (c && c.unread) { c.unread = 0; await put('contacts', c); renderList(); } }
 });
 setInterval(() => { if (ME) fetchInbox(); }, 60000);
+setInterval(() => { if (ME) acertarRelogio(); }, 600000);
 setInterval(async () => { if (ME && CUR && !document.hidden) loadPresence(await get('contacts', CUR)); }, 30000);
 
 /* ---------- início ---------- */
