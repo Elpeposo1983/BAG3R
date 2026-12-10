@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.5.0';
+const VERSAO = '7.6.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -139,7 +139,8 @@ $('#fAuth').addEventListener('submit', async e => {
   const u = normNome($('#aUser').value), p = $('#aPass').value, btn = $('#aGo');
   $('#aErr').textContent = '';
   if (signMode && p !== $('#aPass2').value) { $('#aErr').textContent = 'As senhas não são iguais.'; return; }
-  if (signMode && !$('#aRegras').checked) { $('#aErr').textContent = 'Leia e aceite as regras para criar a conta.'; return; }
+  if (signMode && !$('#aRegras').checked) { $('#aErr').textContent = 'Leia e aceite as regras e o Aviso de Privacidade para criar a conta.'; return; }
+  if (signMode) try { sessionStorage.setItem('bag3r-priv', TERMOS_TXT.VERSAO); } catch {}
   btn.disabled = true; btn.textContent = signMode ? 'Criando…' : 'Entrando…';
   try { signMode ? await signup(u, p, $('#aInv').value.trim()) : await login(u, p); }
   catch (er) { $('#aErr').textContent = er.message || 'Algo deu errado. Tente de novo.'; }
@@ -1003,13 +1004,15 @@ $('#bCfg').onclick = async () => {
   ${ehResp() || ME.admin ? '<button data-a="reset">Redefinir a senha de um filho</button><button data-a="nomeadm">Mudar o nome de um filho</button>' : ''}
   ${ME.admin ? '<button data-a="inv">Convites em lote (antigos)</button>' : ''}
   <button data-a="regras">Regras do Bag3r</button>
+  <button data-a="priv">Privacidade e termos</button>
+  <button data-a="dados">Baixar meus dados</button>
   <button data-a="aps">Aparelhos conectados</button>
   <button data-a="bk">Fazer backup cifrado</button>
   <button data-a="rs">Restaurar backup</button>
   <button data-a="out" class="perigo">Sair desta conta</button>
   <button data-a="exc" class="perigo">Excluir minha conta</button>
   <button data-x>Fechar</button></div><input type="file" id="avIn" accept="image/*" hidden>`);
-  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ fam: painelFamilia, amigos: meusAmigos, senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, nome: () => renameDialog(false), nomeadm: () => renameDialog(true), regras: () => showRules(false), aps: aparelhosDialog, exc: () => excluirConta(null), sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
+  d.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'foto') { d.querySelector('#avIn').click(); return; } d.remove(); ({ fam: painelFamilia, amigos: meusAmigos, senha: passDialog, inv: invites, reset: resetDialog, bk: backupDialog, rs: restoreDialog, out: logout, push: pushDialog, nome: () => renameDialog(false), nomeadm: () => renameDialog(true), regras: () => showRules(false), aps: aparelhosDialog, priv: () => privacidadeDialog(false), dados: baixarDados, exc: () => excluirConta(null), sync: () => requestSync().catch(() => toast('Sem conexão com o servidor.')) })[a](); };
   d.querySelector('#avIn').onchange = async e => { const f = e.target.files[0]; d.remove(); if (f) setAvatar(f); };
 };
 async function setAvatar(file) {
@@ -1131,6 +1134,77 @@ function recuperarDialog(tok) {
 }
 $('#aRec').onclick = () => recuperarDialog(null);
 if (RECUPERAR) setTimeout(() => { if (RECUPERAR.tok) recuperarDialog(RECUPERAR.tok); else toast('O link de recuperação venceu ou já foi usado. Peça outro.', 6000); }, 300);
+
+/* 7.6: Aviso de Privacidade, Termo de Consentimento (LGPD art. 14) e "baixar meus dados" */
+const TERMOS_TXT = window.BAG3R_TERMOS;
+let TERMOS = null, TERMOS_ABRINDO = false;
+const docBox = html => `<div class="doc">${html}</div>`;
+async function carregarTermos() { try { TERMOS = await rpc('bag3r_termos'); } catch { TERMOS = null; } return TERMOS; }
+async function verificarTermos() {
+  if (!ME || TERMOS_ABRINDO || $('.dlg')) { if (ME && !TERMOS_ABRINDO) setTimeout(verificarTermos, 4000); return; }
+  if (!(await carregarTermos())) return;
+  TERMOS_ABRINDO = true;
+  try {
+    if (!TERMOS.privacidade_ok) {
+      let ja = null; try { ja = sessionStorage.getItem('bag3r-priv'); } catch {}
+      if (ja === TERMOS.versao) { try { await rpc('bag3r_aceitar_privacidade', { p_versao: TERMOS.versao }); TERMOS.privacidade_ok = true; } catch {} }
+      else { await privacidadeDialog(true); return; }
+    }
+    if (ehResp()) { const f = (TERMOS.filhos || []).find(x => !x.tem); if (f) { await consentimentoDialog(f); return; } }
+    if (ehCrianca() && FAM.status === 'ativo' && TERMOS.consentimento === false && !sessionStorage.getItem('bag3r-semcons')) {
+      try { sessionStorage.setItem('bag3r-semcons', '1'); } catch {}
+      dialog(`<h3>⏳ Falta o seu responsável</h3><p>Seu responsável ainda precisa aceitar o termo do Bag3r. Até lá, você só conversa com seus responsáveis.</p><p class="small">Peça para ele abrir o Bag3r: o termo aparece sozinho.</p><div class="row"><button class="btn" data-x>Ok</button></div>`);
+    }
+  } finally { TERMOS_ABRINDO = false; }
+}
+function privacidadeDialog(aceite) {
+  return new Promise(ok => {
+    const crianca = ehCrianca();
+    const d = dialog(`${docBox(crianca ? TERMOS_TXT.criancas + '<details><summary>Ler o aviso completo</summary>' + TERMOS_TXT.privacidade + '</details>' : TERMOS_TXT.privacidade + '<hr>' + TERMOS_TXT.criancas)}
+      <p class="small" style="margin:8px 0 0">Também em <a href="privacidade.html" target="_blank" rel="noopener">elpeposo1983.github.io/BAG3R/privacidade.html</a></p>
+      <div class="row">${aceite ? '<button class="btn sec" data-x>Depois</button><button class="btn" id="ok">Li e entendi</button>' : '<button class="btn" data-x>Fechar</button>'}</div>`);
+    d.querySelector('.card').style.width = 'min(640px,100%)';
+    new MutationObserver((_, o) => { if (!d.isConnected) { o.disconnect(); ok(); } }).observe(document.body, { childList: true });
+    const b = d.querySelector('#ok');
+    if (b) b.onclick = async () => { try { await rpc('bag3r_aceitar_privacidade', { p_versao: TERMOS_TXT.VERSAO }); if (TERMOS) TERMOS.privacidade_ok = true; } catch (e) { toast(ferr(e)); return; } d.remove(); setTimeout(verificarTermos, 600); };
+  });
+}
+// f: { id, nome }. depois: chamado quando o consentimento foi dado.
+function consentimentoDialog(f, depois) {
+  return new Promise(ok => {
+    const d = dialog(`${docBox(TERMOS_TXT.consentimento(esc(f.nome), esc(ME.username)))}
+      <details style="margin:8px 0"><summary>Ler o Aviso de Privacidade</summary>${docBox(TERMOS_TXT.privacidade)}</details>
+      <form><div class="mlist">
+        <label><input type="checkbox" required style="flex:none"> Sou pai, mãe ou responsável legal por ${esc(f.nome)}.</label>
+        <label><input type="checkbox" required style="flex:none"> Li o Aviso de Privacidade e este Termo.</label>
+        <label><input type="checkbox" required style="flex:none"> Autorizo o tratamento dos dados de ${esc(f.nome)} descritos acima, para essas finalidades.</label>
+      </div><div class="erro"></div>
+      <p class="small">Sem o consentimento, ${esc(f.nome)} só conversa com os responsáveis.</p>
+      <div class="row"><button type="button" class="btn sec" data-x>Agora não</button><button class="btn">Aceito e autorizo</button></div></form>`);
+    d.querySelector('.card').style.width = 'min(640px,100%)';
+    new MutationObserver((_, o) => { if (!d.isConnected) { o.disconnect(); ok(); } }).observe(document.body, { childList: true });
+    d.querySelector('form').onsubmit = async e => {
+      e.preventDefault(); const er = e.target.querySelector('.erro');
+      if ([...e.target.querySelectorAll('input[type=checkbox]')].some(x => !x.checked)) { er.textContent = 'Marque as três confirmações.'; return; }
+      try { await rpc('bag3r_consentir', { p_crianca: f.id, p_versao: TERMOS_TXT.VERSAO }); } catch (x) { er.textContent = ferr(x); return; }
+      d.remove(); toast(`Consentimento registrado. ${f.nome} pode conversar com os amigos aprovados.`, 4500);
+      await carregarTermos(); if (depois) depois(); else setTimeout(verificarTermos, 600);
+    };
+  });
+}
+function revogarDialog(f, depois) {
+  confirmDlg(`Revogar o seu consentimento para ${f.nome} usar o Bag3r? Se nenhum outro responsável tiver consentido, ${f.nome} passa a falar só com os responsáveis. Os dados continuam no servidor até você excluir a conta.`, async () => {
+    try { const ainda = await rpc('bag3r_revogar_consentimento', { p_crianca: f.id }); toast(ainda ? 'Consentimento revogado. O de outro responsável continua valendo.' : `Consentimento revogado. ${f.nome} agora só fala com os responsáveis.`, 5000); await carregarTermos(); if (depois) depois(); }
+    catch (e) { toast(ferr(e)); }
+  });
+}
+async function baixarDados() {
+  let j; try { j = await rpc('bag3r_meus_dados'); } catch (e) { toast(ferr(e)); return; }
+  const blob = new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `bag3r-meus-dados-${new Date().toLocaleDateString('sv')}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  toast(ehResp() ? 'Arquivo com os seus dados e os dos seus filhos baixado.' : 'Arquivo com os seus dados baixado.', 4500);
+}
 
 async function logout() { try { if (CH) await sb.removeChannel(CH); await sb.auth.signOut(); } catch {} location.reload(); }
 
@@ -1375,6 +1449,7 @@ async function afterLogin() {
   if (!DESKTOP && 'Notification' in window && Notification.permission === 'granted') setupPush(false);
   if (!(ehCrianca() && FAM.status === 'pendente')) { setTimeout(offerSync, 1500); checkRules(); }
   setTimeout(() => enviarRelatorio(false), 4000);
+  setTimeout(verificarTermos, 2500);
   if (/[?&]familia/.test(location.search)) { history.replaceState(null, '', location.pathname); if (ehResp()) setTimeout(painelFamilia, 800); }
 }
 document.addEventListener('visibilitychange', async () => {
@@ -1753,6 +1828,7 @@ const FERR = {
   nao_e_seu_filho: 'Essa criança não está ligada a você.', codigo_invalido: 'Código vencido ou travado. Peça para a criança gerar outro.',
   convites_demais: 'Você já tem 10 convites sem usar. Espere usarem ou vencerem.', ultimo_responsavel: 'Você é o único responsável dessa criança.',
   conta_nao_ativa: 'A conta ainda não foi liberada por um responsável.', regras_invalidas: 'Horários inválidos.',
+  versao_antiga: 'O app está desatualizado. Feche e abra de novo.', tente_mais_tarde: 'Muitos pedidos agora. Tente daqui a pouco.',
   ja_tem_responsavel: 'Essa criança já tem responsável. Peça para ele te convidar em Família → Convidar o outro responsável.',
   pedidos_demais: 'Muitos pedidos de amizade hoje. Tente de novo amanhã.', denuncias_demais: 'Muitas denúncias em pouco tempo. Fale direto com um responsável.',
 };
@@ -1993,6 +2069,7 @@ function barras(uso) {
 async function painelFamilia() {
   let P;
   try { P = await rpc('bag3r_painel'); } catch (e) { toast(ferr(e)); return; }
+  await carregarTermos();
   await carregarFamilia(true);
   let alertas = []; try { alertas = await rpc('bag3r_alertas') || []; } catch {}
   const fs = P.filhos || [];
@@ -2014,6 +2091,7 @@ async function painelFamilia() {
       ${rel ? `<details><summary class="small" style="cursor:pointer">Contatos e grupos no aparelho (atualizado ${esc(seenLabel(rel.em))})</summary>
          <p class="small" style="margin:6px 0 2px"><b>Contatos:</b> ${rel.contatos.map(c => esc(c.nome) + (c.apelido ? ` (“${esc(c.apelido)}”)` : '') + (c.bloqueado ? ' · bloqueado' : '')).join(', ') || 'nenhum'}</p>
          <p class="small" style="margin:6px 0 2px"><b>Grupos:</b></p>${rel.grupos.map(g => `<p class="small" style="margin:0 0 4px">• <b>${esc(g.nome)}</b>: ${g.membros.map(esc).join(', ')}</p>`).join('') || '<p class="small" style="margin:0">nenhum</p>'}</details>` : ''}
+      ${(() => { const t = ((TERMOS && TERMOS.filhos) || []).find(x => x.id === f.id); if (!t) return ''; return `<p class="small" style="margin:10px 0 4px"><b>Consentimento (LGPD):</b> ${t.meu ? 'dado por você' + (t.em ? ' em ' + esc(new Date(t.em).toLocaleDateString('pt-BR')) : '') : t.tem ? 'dado por outro responsável' : '<span style="color:var(--err)">falta. Até aceitar, só conversa com os responsáveis</span>'} · ${t.meu ? '<a href="#" data-a="revogar">revogar</a>' : '<a href="#" data-a="consentir">' + (t.tem ? 'também consentir' : 'ler e aceitar o termo') + '</a>'}</p>`; })()}
       <p class="small" style="margin:10px 0 4px"><b>Permissões</b></p>
       <div class="mlist">
         <label style="justify-content:space-between"><span>📹 Câmera nas videochamadas<br><span class="small">Desligada: só ligação de voz.</span></span><input type="checkbox" data-perm="camera"${(f.permissoes || {}).camera !== false ? ' checked' : ''}></label>
@@ -2060,10 +2138,12 @@ async function painelFamilia() {
     try { await rpc('bag3r_definir_permissao', { p_crianca: f.id, p_chave: k, p_valor: v }); toast(`${{ camera: 'Câmera nas videochamadas', figurinhas: 'Criar figurinhas e GIFs', localizacao: 'Enviar a localização', anexos: 'Enviar anexos', salvar: 'Salvar fotos e vídeos', audio: 'Gravar áudios' }[k]} ${v ? 'liberado' : 'desligado'} para ${f.nome}.`); }
     catch (e) { cb.checked = !v; toast(ferr(e)); }
   });
-  d.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+  d.querySelectorAll('[data-a]').forEach(b => b.onclick = async ev => { if (ev && b.tagName === 'A') ev.preventDefault();
     const f = fam(b), a = b.dataset.a;
     const status = async s => { try { await rpc('bag3r_definir_status', { p_crianca: f.id, p_status: s }); reabrir(); } catch (e) { toast(ferr(e)); } };
-    if (a === 'aprovar') status('ativo');
+    if (a === 'aprovar') { d.remove(); consentimentoDialog(f, async () => { try { await rpc('bag3r_definir_status', { p_crianca: f.id, p_status: 'ativo' }); } catch (e) { toast(ferr(e)); } painelFamilia(); }); }
+    if (a === 'consentir') { d.remove(); consentimentoDialog(f, () => painelFamilia()); }
+    if (a === 'revogar') revogarDialog(f, reabrir);
     if (a === 'reativar') status('ativo');
     if (a === 'pausar') confirmDlg(`Pausar a conta de ${f.nome}? Enquanto estiver pausada, só vai conseguir falar com os responsáveis.`, () => status('suspenso'));
     if (a === 'horario') { d.remove(); horariosDialog(f); }
@@ -2102,7 +2182,8 @@ function vincularDialog() {
     try {
       const r = await rpc('bag3r_vincular', { p_nome: normNome(e.target.u.value), p_codigo: e.target.c.value.trim() });
       if (!r || !r.ok) { er.textContent = 'Nome ou código não conferem.'; return; }
-      d.remove(); toast(`${r.nome} agora está ligado a você.`); await carregarFamilia(true); painelFamilia();
+      d.remove(); toast(`${r.nome} agora está ligado a você.`); await carregarFamilia(true); await carregarTermos();
+      consentimentoDialog({ id: r.id, nome: r.nome }, () => painelFamilia());
     } catch (e2) { er.textContent = ferr(e2); }
   };
 }

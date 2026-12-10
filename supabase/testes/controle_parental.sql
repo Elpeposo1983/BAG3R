@@ -47,6 +47,8 @@ reset role;
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;
 select pg_temp.ok((public.bag3r_vincular('Lucas', 'ERRADO')->>'ok')::boolean = false, 'código errado não vincula');
 select pg_temp.ok((public.bag3r_vincular('lucas', :'cod')->>'ok')::boolean, 'código certo vincula');
+select pg_temp.ok(not private.ativo(:A), 'sem consentimento a criança ainda não está liberada');
+select pg_temp.ok(public.bag3r_consentir(:A, private.versao_termos()), 'Pedro aceita o termo de consentimento');
 reset role;
 select pg_temp.ok((select status = 'ativo' from public.profiles where user_id = :A), 'Lucas ficou ativo');
 select pg_temp.ok(pg_temp.envia(:A, (select id from u where n = 'P')), 'Lucas fala com o pai');
@@ -70,6 +72,7 @@ reset role;
 select pg_temp.como(:B); set role authenticated; select public.bag3r_gerar_vinculo() as cb \gset
 reset role; select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
 select pg_temp.ok((public.bag3r_vincular('Joao', :'cb')->>'ok')::boolean, 'João vinculado ao pai dele');
+select public.bag3r_consentir(:B, private.versao_termos());
 reset role;
 
 -- amizade: Lucas pede, os dois lados aprovam
@@ -317,5 +320,34 @@ select pg_temp.ok(not pg_temp.envia((select id from u where n = 'Q'), :A), 'pai 
 reset role;
 -- denúncia: admin de fora não recebe nomes
 select pg_temp.ok(public.bag3r_pode_administrar((select id from u where n = 'P'), :B) = false, 'admin não administra criança de outra família');
+
+-- 7.6: consentimento, privacidade e meus dados
+select pg_temp.ok(private.ativo(:A) and pg_temp.envia(:A, :B), 'com consentimento Lucas fala com o João');
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+do $$ begin perform public.bag3r_consentir('00000000-0000-0000-0000-00000000000a', private.versao_termos()); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'pai do João não consente pelo Lucas'); end $$;
+reset role;
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+do $$ begin perform public.bag3r_consentir('00000000-0000-0000-0000-00000000000a', '2020-01-01'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'versao_antiga', 'termo antigo não vale'); end $$;
+select pg_temp.ok((public.bag3r_termos()->'filhos'->0->>'meu')::boolean, 'Pedro vê que consentiu');
+select pg_temp.ok(public.bag3r_revogar_consentimento(:A) = false, 'Pedro revoga; a mãe ainda não consentiu');
+reset role;
+select pg_temp.ok(not private.ativo(:A) and not pg_temp.envia(:A, :B), 'sem consentimento Lucas não fala com o João');
+select pg_temp.ok(pg_temp.envia(:A, (select id from u where n = 'P')) and pg_temp.envia((select id from u where n = 'M'), :A), 'mas continua falando com os responsáveis');
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select pg_temp.ok(public.bag3r_alertas()->0->>'texto' like '%revogou o consentimento%', 'mãe é avisada da revogação');
+select pg_temp.ok(public.bag3r_consentir(:A, private.versao_termos()), 'mãe consente');
+reset role;
+select pg_temp.ok(private.ativo(:A), 'consentimento de um responsável basta');
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok((public.bag3r_termos()->>'consentimento')::boolean and not (public.bag3r_termos()->>'privacidade_ok')::boolean, 'Lucas vê o consentimento e ainda não leu o aviso');
+select public.bag3r_aceitar_privacidade(private.versao_termos());
+select pg_temp.ok((public.bag3r_termos()->>'privacidade_ok')::boolean, 'Lucas registra que leu o aviso de privacidade');
+select pg_temp.ok(public.bag3r_meus_dados()->'voce'->'perfil'->>'papel' = 'crianca' and jsonb_array_length(public.bag3r_meus_dados()->'seus_filhos') = 0, 'Lucas baixa os próprios dados');
+reset role;
+select pg_temp.como((select id from u where n = 'P')); set role authenticated;
+select pg_temp.ok(jsonb_array_length(public.bag3r_meus_dados()->'seus_filhos') = 1 and public.bag3r_meus_dados()->'voce'->'perfil'->>'nome' = 'Pedro Kahn', 'Pedro baixa os dados dele e só do filho dele');
+reset role;
+select private.retencao();
+select pg_temp.ok(true, 'limpeza dos prazos roda');
 
 rollback;

@@ -5,7 +5,7 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - Versão para celular e navegador: https://elpeposo1983.github.io/BAG3R/
 - O servidor (Supabase) apenas repassa mensagens cifradas; o histórico fica em cada aparelho.
 
-## Controle parental (versão 7.5)
+## Controle parental (versão 7.6)
 
 - Toda conta é de **criança** ou de **responsável**. Uma criança só começa a usar o app depois que um responsável aprova ou vincula a conta.
 - Para duas crianças conversarem, um responsável de cada lado aprova a amizade. O servidor recusa qualquer mensagem fora dessas regras.
@@ -30,4 +30,5 @@ App de mensagens privado, só por convite, com criptografia de ponta a ponta.
 - **Permissões novas** (7.5): enviar anexos (fotos, vídeos, arquivos, câmera), salvar fotos/vídeos no aparelho e gravar áudios.
 - A criança não consegue bloquear os próprios responsáveis.
 - Vincular filho por código só funciona para criança sem responsável; para entrar como outro responsável é preciso o convite de um responsável atual. O aviso de denúncia para o administrador não traz nomes de crianças de outras famílias.
+- **Privacidade e consentimento** (7.6): Aviso de Privacidade, versão para crianças e Termo de Consentimento do responsável (LGPD art. 14) em `termos.js`, também publicados em `privacidade.html`. A criança só conversa com amigos depois que um responsável aceita o termo na versão atual (com os responsáveis ela sempre fala). O responsável pode revogar no painel. Ajustes → **Baixar meus dados** gera um arquivo com tudo o que o servidor guarda (e os dados dos filhos, para responsáveis). Prazos de guarda aplicados todo dia. Ao mudar os textos de forma que altere o tratamento, troque a versão em `termos.js` e em `private.versao_termos()`.
 - O código do servidor fica em `supabase/` (migração, edge functions e testes: `supabase/testes/rodar.sh`).

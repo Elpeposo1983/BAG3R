@@ -153,6 +153,9 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 .dias span{display:grid;place-items:center;height:34px;border-radius:9px;background:var(--panel);font-weight:700;cursor:pointer;border:1px solid var(--line)}
 .dias input:checked+span{background:var(--acc2);color:#fff;border-color:var(--acc2)}.dias input:focus-visible+span{outline:3px solid #ffd23f}
 .nosave{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.doc{max-height:52vh;overflow:auto;padding:4px 10px 4px 2px;font-size:14px;line-height:1.45}
+.doc h2{font-size:18px;margin:4px 0}.doc h3{font-size:15px;margin:14px 0 4px}.doc table{border-collapse:collapse;font-size:12.5px;width:100%}
+.doc td,.doc th{border:1px solid color-mix(in srgb,currentColor 18%,transparent);padding:4px 6px;vertical-align:top;text-align:left}.doc ul,.doc ol{padding-left:20px}
 </style></head><body>
 
 <section id="auth" hidden>
@@ -166,7 +169,7 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
       <div id="signExtra" hidden>
         <label class="field"><span>Repita a senha</span><div class="pw"><input class="inp" id="aPass2" type="password" autocomplete="new-password"><button type="button" class="eye" aria-label="Ver senha">👁</button></div></label>
         <label class="field"><span>Código de convite</span><input class="inp" id="aInv" autocomplete="off" placeholder="BAG3R-XXXX-XXXX"></label>
-        <div class="regbox"><b>Regras do Bag3r</b><div id="regList"></div><label class="aceito"><input type="checkbox" id="aRegras"> Li e concordo com as regras</label></div><p class="small">Só entra quem tem um código de convite.</p>
+        <div class="regbox"><b>Regras do Bag3r</b><div id="regList"></div><label class="aceito"><input type="checkbox" id="aRegras"> Li e concordo com as regras e com o <a href="privacidade.html" target="_blank" rel="noopener">Aviso de Privacidade</a></label></div><p class="small">Só entra quem tem um código de convite.</p>
       </div>
       <div class="erro" id="aErr"></div>
       <button class="btn" id="aGo" style="width:100%">Entrar</button>
@@ -255,6 +258,7 @@ textarea.inp{height:110px;padding:10px 14px;resize:vertical}
 </section>
 <div id="toast" hidden></div>
 <script src="vendor-supabase.js"></script>
+<script src="termos.js"></script>
 <script src="games.js"></script>
 <script src="app.js"></script>
 </body></html>
