@@ -2,11 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-<<<<<<< Updated upstream
 const VERSAO = '7.6.3';
-=======
-const VERSAO = '6.4.1';
->>>>>>> Stashed changes
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -58,14 +54,6 @@ const get = (n, k) => idb(st(n).get(k));
 const put = (n, v, k) => idb(k === undefined ? st(n, 'readwrite').put(v) : st(n, 'readwrite').put(v, k));
 const all = n => idb(st(n).getAll());
 const byChat = c => idb(st('msgs').index('chat').getAll(c));
-// altera uma mensagem dentro de uma única transação (evita que duas atualizações se apaguem)
-function patchMsg(id, fn) {
-  return new Promise((ok, no) => {
-    const t = DB.transaction('msgs', 'readwrite'), s = t.objectStore('msgs'), r = s.get(id); let out = null;
-    r.onsuccess = () => { const m = r.result; if (m && fn(m) !== false) { s.put(m); out = m; } };
-    t.oncomplete = () => ok(out); t.onerror = () => no(t.error); t.onabort = () => no(t.error);
-  });
-}
 
 /* ---------- criptografia ---------- */
 function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
@@ -277,15 +265,7 @@ async function ingest(b) {
     if (!mine && typeof b.name === 'string' && b.name && c.name !== b.name.slice(0, 25)) c.name = b.name.slice(0, 25);
   }
   if (!chatId) return;
-<<<<<<< Updated upstream
   if (b.t === 'del') return; // no Bag3r nenhuma mensagem é apagada (nem por crianças nem por responsáveis)
-=======
-  if (b.t === 'del') {
-    const m = await get('msgs', b.ref);
-    if (m && m.from === b.from) { await patchMsg(m.id, x => { Object.assign(x, { deleted: true, text: '', media: null, reply: null }); }); if (CUR === m.chat) renderMsgs(); }
-    return;
-  }
->>>>>>> Stashed changes
   if (b.t === 'profile') {
     if (!b.group && !mine && okAvatar(b.avatar)) { c.avatar = b.avatar; await put('contacts', c); renderList(); if (CUR === chatId) headerFor(c); }
     return;
@@ -414,8 +394,9 @@ async function sendLocal(chat, body, extra) {
   await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = m.ts; c.preview = preview(m, c); await put('contacts', c);
   if (CUR === chat.id) renderMsgs(); renderList();
-  let ok = true; try { await sendBody(c, body); } catch (e) { ok = false; toast(e.message); }
-  await patchMsg(m.id, x => { x.status = ok ? 'sent' : 'failed'; if (ok) delete x.out; else x.out = body; }); if (CUR === chat.id) renderMsgs();
+  try { await sendBody(c, body); m.status = 'sent'; delete m.out; }
+  catch (e) { m.status = 'failed'; m.out = body; toast(e.message); }
+  await put('msgs', m); if (CUR === chat.id) renderMsgs();
 }
 async function shrink(file, max = 1600, square) {
   const bmp = await createImageBitmap(file);
@@ -445,7 +426,7 @@ async function sendMedia(chat, blob, t, meta) {
     await sendBody(chat, { id, ts, t, reply, media: { id: md.id, path, k: b64(key), iv: b64(iv), mime: blob.type, ...meta } });
     m.status = 'sent';
   } catch (e) { m.status = 'failed'; toast({ img: 'A foto não foi enviada', audio: 'O áudio não foi enviado', video: 'O vídeo não foi enviado', file: 'O arquivo não foi enviado' }[t] + '. Tente de novo.'); }
-  await patchMsg(m.id, x => { x.status = m.status; });
+  await put('msgs', m);
   const c = (await get('contacts', chat.id)) || chat; c.last = ts; c.preview = preview(m, c); await put('contacts', c);
   if (CUR === chat.id) renderMsgs(); renderList();
 }
@@ -606,7 +587,6 @@ async function msgEl(m, c, byId, answered) {
   return el;
 }
 function jumpTo(id) { const t = $('#msgs').querySelector(`[data-id="${CSS.escape(id)}"]`); if (!t) { toast('Essa mensagem não está mais aqui.'); return; } t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1400); }
-<<<<<<< Updated upstream
 async function retry(m, c) { m.status = 'sending'; await put('msgs', m); renderMsgs(); try { await sendBody(c, m.out); m.status = 'sent'; delete m.out; } catch (e) { m.status = 'failed'; toast(e.message); } await put('msgs', m); renderMsgs(); }
 function zoom(src) { const z = document.createElement('div'); z.id = 'zoom'; z.innerHTML = `<img src="${esc(src)}" alt="">`; z.onclick = () => z.remove(); document.body.appendChild(z); semSalvar(z.querySelector('img')); }
 // 7.5: sem a permissão "salvar", fotos, vídeos e áudios não oferecem salvar/baixar (o navegador não deixa bloquear print).
@@ -615,10 +595,6 @@ function semSalvar(el) {
   el.classList.add('nosave'); el.draggable = false; el.addEventListener('contextmenu', e => e.preventDefault());
   if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') { el.setAttribute('controlsList', 'nodownload noplaybackrate noremoteplayback'); el.disablePictureInPicture = true; el.disableRemotePlayback = true; }
 }
-=======
-async function retry(m, c) { const out = m.out; await patchMsg(m.id, x => { x.status = 'sending'; }); renderMsgs(); let ok = true; try { await sendBody(c, out); } catch (e) { ok = false; toast(e.message); } await patchMsg(m.id, x => { x.status = ok ? 'sent' : 'failed'; if (ok) delete x.out; }); renderMsgs(); }
-function zoom(src) { const z = document.createElement('div'); z.id = 'zoom'; z.innerHTML = `<img src="${esc(src)}" alt="">`; z.onclick = () => z.remove(); document.body.appendChild(z); }
->>>>>>> Stashed changes
 
 /* menu da mensagem: segurar (celular) ou botão direito (PC) */
 let LP = null;
@@ -643,14 +619,6 @@ function msgMenu(m, c) {
     if (a === 'den') denunciar(m, c);
     if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
     if (a === 'sv') { const bl = await get('blobs', m.media.blob); if (bl) { await saveSticker(bl); toast('Figurinha salva.'); } }
-<<<<<<< Updated upstream
-=======
-    if (a === 'me') { await delKey('msgs', m.id); renderMsgs(); }
-    if (a === 'all') {
-      try { await sendBody(c, { id: crypto.randomUUID(), t: 'del', ref: m.id }); await patchMsg(m.id, x => { Object.assign(x, { deleted: true, text: '', media: null, reply: null }); }); renderMsgs(); }
-      catch (er) { toast(er.message); }
-    }
->>>>>>> Stashed changes
   };
 }
 
@@ -1342,7 +1310,7 @@ async function markRead(chatId) {
   if (document.hidden || !chatId) return;
   for (const m of await byChat(chatId)) {
     if (m.mine || m.readSent || !m.from || m.t === 'gsys' || !KEEP.includes(m.t)) continue;
-    await patchMsg(m.id, x => { x.readSent = true; }); queueRcpt(m.from, m.fromName, 'r', m.id);
+    m.readSent = true; await put('msgs', m); queueRcpt(m.from, m.fromName, 'r', m.id);
   }
 }
 async function onRcpt(b, mine) {
@@ -1350,8 +1318,10 @@ async function onRcpt(b, mine) {
   let touched = null;
   for (const id of b.refs.slice(0, 300)) {
     if (typeof id !== 'string') continue;
-    const m = await patchMsg(id, x => { if (!x.mine) return false; const d = new Set(x.dlv || []), r = new Set(x.rd || []); d.add(b.from); if (b.k === 'r') r.add(b.from); x.dlv = [...d]; x.rd = [...r]; });
-    if (m) touched = m.chat;
+    const m = await get('msgs', id); if (!m || !m.mine) continue;
+    const d = new Set(m.dlv || []), r = new Set(m.rd || []);
+    d.add(b.from); if (b.k === 'r') r.add(b.from);
+    m.dlv = [...d]; m.rd = [...r]; await put('msgs', m); touched = m.chat;
   }
   if (touched && CUR === touched) renderSoon();
 }
@@ -1648,41 +1618,26 @@ function pollCard(m, c) {
   const counts = m.poll.opts.map((_, i) => lists.filter(v => v.includes(i)).length), total = lists.length, my = votes[ME.uid] || [];
   d.innerHTML = `<b class="pq">📊 ${esc(m.poll.q)}</b><span class="small">${m.poll.multi ? 'Escolha uma ou mais opções' : 'Escolha uma opção'}</span>` +
     m.poll.opts.map((o, i) => { const pct = total ? Math.round(counts[i] / total * 100) : 0; return `<button class="po${my.includes(i) ? ' sel' : ''}" data-i="${i}"><span class="pb" style="width:${pct}%"></span><span class="pt">${my.includes(i) ? '✔ ' : ''}${esc(o)}</span><span class="pn">${counts[i]}</span></button>`; }).join('') +
-    `<div class="pvs"><button class="pv">${total} ${total === 1 ? 'voto' : 'votos'}${total ? ' · ver quem votou' : ''}</button>${my.length ? '<button class="pv tirar">Retirar meu voto</button>' : ''}</div>`;
+    `<button class="pv">${total} ${total === 1 ? 'voto' : 'votos'}${total ? ' · ver quem votou' : ''}</button>`;
   d.onclick = e => {
     const b = e.target.closest('.po'); if (b) { e.stopPropagation(); castVote(m, c, +b.dataset.i); return; }
-    if (e.target.closest('.tirar')) { e.stopPropagation(); castVote(m, c, -1, true); return; }
     if (e.target.closest('.pv') && total) { e.stopPropagation(); showVotes(m, c); }
   };
   return d;
 }
-let VOTING = 0;
-async function castVote(m, c, i, tirar) {
-  if (c.blocked || c.left || Date.now() - VOTING < 400) return;
-  VOTING = Date.now();
-  const ts = Date.now(); let sel = null;
-  const fresh = await patchMsg(m.id, x => {
-    if (!x.poll) return false;
-    const cur = (x.votes && x.votes[ME.uid]) || [];
-    if (tirar) sel = [];
-    else if (x.poll.multi) sel = cur.includes(i) ? cur.filter(v => v !== i) : [...cur, i].sort((a, b) => a - b);
-    else { if (cur.length === 1 && cur[0] === i) return false; sel = [i]; }
-    x.votes = { ...(x.votes || {}), [ME.uid]: sel }; x.vts = { ...(x.vts || {}), [ME.uid]: ts };
-  });
-  if (!fresh) return;
-  renderMsgs();
-  try { await sendBody(c, { id: crypto.randomUUID(), t: 'vote', ref: m.id, sel, vts: ts }); } catch (e) { toast(e.message); }
+async function castVote(m, c, i) {
+  if (c.blocked || c.left) return;
+  const cur = (m.votes && m.votes[ME.uid]) || [];
+  const sel = m.poll.multi ? (cur.includes(i) ? cur.filter(x => x !== i) : [...cur, i].sort((a, b) => a - b)) : (cur.includes(i) ? [] : [i]);
+  m.votes = { ...(m.votes || {}), [ME.uid]: sel }; await put('msgs', m); renderMsgs();
+  try { await sendBody(c, { id: crypto.randomUUID(), t: 'vote', ref: m.id, sel }); } catch (e) { toast(e.message); }
 }
 async function onVote(b) {
   if (typeof b.ref !== 'string' || !Array.isArray(b.sel)) return;
-  const ts = +b.vts || +b.ts || Date.now();
-  const m = await patchMsg(b.ref, x => {
-    if (x.t !== 'poll' || !x.poll) return false;
-    if ((x.vts && x.vts[b.from] || 0) > ts) return false; // voto mais antigo chegando atrasado
-    const sel = [...new Set(b.sel.filter(i => Number.isInteger(i) && i >= 0 && i < x.poll.opts.length))].slice(0, x.poll.multi ? 12 : 1);
-    x.votes = { ...(x.votes || {}), [b.from]: sel }; x.vts = { ...(x.vts || {}), [b.from]: ts };
-  });
-  if (m && CUR === m.chat) renderSoon();
+  const m = await get('msgs', b.ref); if (!m || m.t !== 'poll' || !m.poll) return;
+  const sel = [...new Set(b.sel.filter(i => Number.isInteger(i) && i >= 0 && i < m.poll.opts.length))].slice(0, m.poll.multi ? 12 : 1);
+  m.votes = { ...(m.votes || {}), [b.from]: sel }; await put('msgs', m);
+  if (CUR === m.chat) renderSoon();
 }
 function showVotes(m, c) {
   const names = new Map((c.members || []).map(x => [x.id, ALIAS.get(x.id) || x.name])); names.set(c.id, dn(c)); names.set(ME.uid, 'Você');
