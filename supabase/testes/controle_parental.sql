@@ -97,6 +97,44 @@ reset role;
 select pg_temp.ok(not pg_temp.envia((select id from u where n = 'Q'), :A), 'pai do João não fala com o Lucas');
 select pg_temp.ok(pg_temp.envia((select id from u where n = 'Q'), (select id from u where n = 'P')), 'responsáveis falam entre si');
 
+-- relatório diário (7.1): com quem e por quanto tempo, sem conteúdo
+select pg_temp.ok((select enviadas = 1 and recebidas = 1 from public.conversa_dia where crianca = :A and outro = :B), 'resumo do Lucas com o João: enviadas e recebidas');
+select pg_temp.ok((select recebidas = 1 and enviadas = 1 from public.conversa_dia where crianca = :B and outro = :A), 'resumo do João com o Lucas');
+select pg_temp.ok((select count(*) = 0 from public.conversa_dia where crianca in (select id from u where n in ('P', 'Q', 'M'))), 'adultos não têm resumo');
+select pg_temp.ok((select count(*) = 1 from public.conversa_dia where crianca = :A and outro = (select id from u where n = 'P')), 'conversa do Lucas com o pai entra no resumo');
+select pg_temp.como((select id from u where n = 'M')); set role authenticated;
+select public.bag3r_relatorio(:A) as rel \gset
+select pg_temp.ok((:'rel'::jsonb)->0->>'minutos' = '5', 'tempo do dia: uma faixa de 5 minutos');
+select pg_temp.ok(jsonb_path_exists(:'rel'::jsonb, '$[0].pessoas[*] ? (@.id == "00000000-0000-0000-0000-00000000000b" && @.minutos == 5 && @.enviadas == 1)'), 'relatório mostra o João com 5 minutos');
+reset role;
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+do $$ begin perform public.bag3r_relatorio('00000000-0000-0000-0000-00000000000a'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'pai do João não vê relatório do Lucas'); end $$;
+reset role;
+select pg_temp.como(:A); set role authenticated;
+do $$ begin perform public.bag3r_relatorio('00000000-0000-0000-0000-00000000000a'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'nao_e_seu_filho', 'criança não vê o próprio relatório pelo servidor'); end $$;
+do $$ begin perform count(*) from public.conversa_dia; raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm like 'permission denied%', 'tabela de resumo fechada para o app'); end $$;
+reset role;
+
+-- alerta do "Mostrar pro responsável"
+
+insert into public.push_subs(endpoint, device_id) select 'https://push/q', id from public.devices where user_id = (select id from u where n = 'Q');
+select count(*) as antes_al from net.calls \gset
+select pg_temp.como(:A); set role authenticated;
+select pg_temp.ok(public.bag3r_alerta_mostrar(array[:B, (select id from u where n = 'P')]::uuid[]) = 3, 'alerta vai para pai, mãe do Lucas e pai do João');
+reset role;
+select pg_temp.ok((select count(*) from net.calls where id > 0) = :antes_al + 1 and (select body->>'tipo' from net.calls order by id desc limit 1) = 'alerta', 'aviso push de alerta para o pai do João');
+select pg_temp.como((select id from u where n = 'Q')); set role authenticated;
+select pg_temp.ok((public.bag3r_estado()->>'alertas')::int = 1, 'pai do João tem 1 alerta novo');
+select pg_temp.ok((public.bag3r_alertas()->0 ? 'crianca') and jsonb_array_length(public.bag3r_alertas()) = 1, 'alerta diz só o filho envolvido');
+select pg_temp.ok(not (public.bag3r_alertas()->0 ? 'acionado_por'), 'alerta não diz quem apertou');
+select public.bag3r_alertas_lidos();
+select pg_temp.ok((public.bag3r_estado()->>'alertas')::int = 0, 'alertas marcados como lidos');
+do $$ begin perform public.bag3r_alerta_mostrar('{}'); raise exception 'x'; exception when others then perform pg_temp.ok(sqlerrm = 'apenas_crianca', 'responsável não aciona alerta'); end $$;
+reset role;
+select count(*) as antes_rel from net.calls \gset
+select private.relatorio_do_dia() as nrel \gset
+select pg_temp.ok(:nrel >= 1 and (select count(*) from net.calls where body->>'tipo' = 'relatorio') >= 1, 'aviso diário do relatório para responsáveis');
+
 -- horário de uso: bloqueado o dia todo
 insert into public.push_subs(endpoint, device_id) select 'https://push/lucas', id from public.devices where user_id = :A;
 select pg_temp.como((select id from u where n = 'P')); set role authenticated;

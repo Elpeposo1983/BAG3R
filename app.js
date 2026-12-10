@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.0.2';
+const VERSAO = '7.1.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -256,12 +256,7 @@ async function ingest(b) {
     if (!mine && typeof b.name === 'string' && b.name && c.name !== b.name.slice(0, 25)) c.name = b.name.slice(0, 25);
   }
   if (!chatId) return;
-  if (b.t === 'del') {
-    if (ehCrianca()) return; // no aparelho de uma criança nenhuma mensagem é apagada
-    const m = await get('msgs', b.ref);
-    if (m && m.from === b.from) { Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); if (CUR === m.chat) renderMsgs(); }
-    return;
-  }
+  if (b.t === 'del') return; // no Bag3r nenhuma mensagem é apagada (nem por crianças nem por responsáveis)
   if (b.t === 'profile') {
     if (!b.group && !mine && okAvatar(b.avatar)) { c.avatar = b.avatar; await put('contacts', c); renderList(); if (CUR === chatId) headerFor(c); }
     return;
@@ -579,14 +574,11 @@ function bindMenu(el, m, c) {
 }
 $('#msgs').addEventListener('scroll', () => clearTimeout(LP), { passive: true });
 function msgMenu(m, c) {
-  const canAll = m.mine && !m.deleted && m.status === 'sent' && ['msg', 'img', 'audio', 'video', 'file', 'sticker', 'loc', 'poll'].includes(m.t);
   const d = dialog(`<div class="menu1">
     ${!m.deleted && !c.blocked && !c.left ? '<button data-a="rep">Responder</button>' : ''}
     ${m.t === 'msg' && !m.deleted ? '<button data-a="cp">Copiar texto</button>' : ''}
     ${ehCrianca() && !c.resp && !m.mine && !m.deleted && !['sys', 'calllog', 'gsys'].includes(m.t) ? '<button data-a="mostrar">Mostrar pro meu responsável</button>' : ''}
     ${m.t === 'sticker' && m.media && !m.deleted ? '<button data-a="sv">Salvar nas minhas figurinhas</button>' : ''}
-    ${ehCrianca() ? '' : '<button data-a="me" class="perigo">Apagar para mim</button>'}
-    ${canAll && !ehCrianca() ? '<button data-a="all" class="perigo">Apagar para todos</button>' : ''}
     <button data-x>Cancelar</button></div>`);
   d.onclick = async e => {
     const a = e.target.dataset.a; if (!a && !e.target.closest('[data-x]') && e.target !== d) return; d.remove(); if (!a) return;
@@ -594,11 +586,6 @@ function msgMenu(m, c) {
     if (a === 'mostrar') mostrarProResp(c, [m]);
     if (a === 'cp') { try { await navigator.clipboard.writeText(m.text); toast('Copiado.'); } catch { toast('Não consegui copiar.'); } }
     if (a === 'sv') { const bl = await get('blobs', m.media.blob); if (bl) { await saveSticker(bl); toast('Figurinha salva.'); } }
-    if (a === 'me' && !ehCrianca()) { await delKey('msgs', m.id); renderMsgs(); }
-    if (a === 'all' && !ehCrianca()) {
-      try { await sendBody(c, { id: crypto.randomUUID(), t: 'del', ref: m.id }); Object.assign(m, { deleted: true, text: '', media: null, reply: null }); await put('msgs', m); renderMsgs(); }
-      catch (er) { toast(er.message); }
-    }
   };
 }
 
@@ -849,7 +836,6 @@ $('#bMenu').onclick = async () => {
   const d = dialog(`<h3>${esc(dn(c))}</h3>${!c.group && c.alias ? `<p class="small" style="margin:-6px 0 10px">Nome no Bag3r: ${esc(c.name)}</p>` : ''}<div class="menu1">
     ${c.group ? `<button data-a="mem">Participantes (${(c.members || []).length})</button>${c.left ? '' : '<button data-a="add">Adicionar pessoas</button><button data-a="ren">Mudar nome do grupo</button>'}${!c.left && c.owner === ME.uid ? '<button data-a="rem" class="perigo">Remover pessoa</button>' : ''}` : `<button data-a="alias">Salvar como…</button><button data-a="blk"${c.blocked ? '' : ' class="perigo"'}>${c.blocked ? 'Desbloquear' : 'Bloquear'} ${esc(dn(c))}</button>`}
     ${ehCrianca() && !c.resp ? '<button data-a="mostrar">Mostrar esta conversa pro meu responsável</button>' : ''}
-    ${ehCrianca() ? '' : '<button data-a="clr" class="perigo">Apagar conversa</button>'}
     ${c.group && !c.left ? '<button data-a="sair" class="perigo">Sair do grupo</button>' : ''}
     <button data-x>Fechar</button></div>`);
   d.onclick = async e => {
@@ -861,7 +847,6 @@ $('#bMenu').onclick = async () => {
     if (a === 'add') addMembers(c);
     if (a === 'ren') renameGroup(c);
     if (a === 'rem') removeMember(c);
-    if (a === 'clr' && !ehCrianca()) confirmDlg('Apagar todas as mensagens desta conversa neste aparelho?', async () => { for (const m of await byChat(c.id)) await delKey('msgs', m.id); c.preview = ''; await put('contacts', c); renderMsgs(); renderList(); });
     if (a === 'sair') confirmDlg(`Sair do grupo "${c.name}"?`, async () => {
       try { await sendBody(c, { id: crypto.randomUUID(), t: 'gleave' }); } catch {}
       c.left = true; c.members = (c.members || []).filter(m => m.id !== ME.uid); await put('contacts', c);
@@ -1198,6 +1183,7 @@ async function afterLogin() {
   if (!DESKTOP && 'Notification' in window && Notification.permission === 'granted') setupPush(false);
   if (!(ehCrianca() && FAM.status === 'pendente')) { setTimeout(offerSync, 1500); checkRules(); }
   setTimeout(() => enviarRelatorio(false), 4000);
+  if (/[?&]familia/.test(location.search)) { history.replaceState(null, '', location.pathname); if (ehResp()) setTimeout(painelFamilia, 800); }
 }
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !ME) return;
@@ -1369,7 +1355,7 @@ const REGRAS = [
   ['Respeito sempre', 'Nada de ofensas, ameaças ou conteúdo que constranja alguém.'],
   ['Convite é pessoal', 'Cada código vale para uma pessoa. Não repasse para quem você não conhece.'],
   ['Seus responsáveis cuidam de você', 'Eles aprovam seus amigos, veem com quem você fala e definem horários. Eles não leem suas mensagens; você pode mostrar uma conversa para eles quando quiser.'],
-  ['Mensagens não são apagadas', 'Na conta de criança nenhuma mensagem pode ser apagada: pense antes de enviar.'],
+  ['Mensagens não são apagadas', 'No Bag3r ninguém apaga nem muda mensagens, nem as crianças nem os responsáveis: pense antes de enviar.'],
 ];
 const regrasHtml = () => `<ol class="regras">${REGRAS.map(([t, d]) => `<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>`;
 async function showRules(primeira) {
@@ -1615,6 +1601,7 @@ async function carregarFamilia(force) {
   }
   renderList();
   aplicarFamilia();
+  if (ehResp() && FAM.alertas > 0 && !ALERTA_ABRINDO && !$('#dAlertas')) { ALERTA_ABRINDO = true; alertasDialog().finally(() => { ALERTA_ABRINDO = false; }); }
   return FAM;
 }
 
@@ -1717,6 +1704,9 @@ async function mostrarProResp(c, msgs) {
   const texto = `📣 Quero te mostrar ${msgs.length === 1 ? 'uma mensagem' : 'uma conversa'} ${c.group ? 'do grupo' : 'com'} "${dn(c)}":\n\n${corpo}`.slice(0, 7900);
   confirmDlg(`Mandar ${msgs.length === 1 ? 'esta mensagem' : `as últimas ${msgs.length} mensagens desta conversa`} para ${rs.map(r => r.nome).join(' e ')}? Só você decide o que mostrar.`, async () => {
     for (const r of rs) { const rc = await get('contacts', r.id); if (rc) await sendLocal(rc, { t: 'msg', text: texto }); }
+    // avisa os responsáveis de todas as crianças da conversa (sem conteúdo e sem dizer quem apertou)
+    const ids = c.group ? (c.members || []).map(x => x.id).filter(x => x !== ME.uid) : [c.id];
+    try { await rpc('bag3r_alerta_mostrar', { p_participantes: ids }); } catch (e) { console.warn('alerta', e); }
     toast('Enviado para seu responsável.');
   });
 }
@@ -1750,6 +1740,44 @@ async function onRelatorio(b, mine) {
   await put('kv', rel, 'rel-' + b.from);
 }
 
+/* ----- responsável: alertas e relatório do dia ----- */
+let ALERTA_ABRINDO = false;
+const TXT_ALERTA = n => `O botão “Mostrar pro responsável” foi acionado em uma conversa de que ${n ? esc(n) : 'seu filho'} faz parte.`;
+const dataHora = ts => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+async function alertasDialog() {
+  let L; try { L = await rpc('bag3r_alertas'); } catch { return; }
+  const novos = (L || []).filter(a => !a.lido);
+  if (!novos.length) return;
+  if (document.hidden) notify('Bag3r · aviso para responsável', TXT_ALERTA().replace(/&[^;]+;/g, ''));
+  const d = dialog(`<div id="dAlertas"><h3>📣 Aviso para responsável</h3>
+    ${novos.map(a => `<div class="regbox"><p style="margin:0">${TXT_ALERTA(a.crianca)}</p><p class="small" style="margin:4px 0 0">${esc(dataHora(a.em))}</p></div>`).join('')}
+    <p class="small">O Bag3r não mostra o conteúdo nem quem apertou. Se a criança for sua, a mensagem que ela escolheu mostrar chega na conversa com você; converse com ela${novos.length > 1 ? 's' : ''}. Se for outra criança da conversa, os responsáveis dela também foram avisados.</p>
+    <div class="row"><button class="btn" data-x>Entendi</button></div></div>`);
+  try { await rpc('bag3r_alertas_lidos'); FAM.alertas = 0; } catch {}
+  return d;
+}
+const fmtMin = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}`;
+const nomeDia = dia => { const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }); const ontem = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }); return dia === hoje ? 'Hoje' : dia === ontem ? 'Ontem' : DIAS_NOME[new Date(dia + 'T12:00').getDay()] + ' ' + dia.slice(8, 10) + '/' + dia.slice(5, 7); };
+async function relatorioDialog(f) {
+  let R; try { R = await rpc('bag3r_relatorio', { p_crianca: f.id, p_dias: 7 }); } catch (e) { toast(ferr(e)); return; }
+  let k = 0;
+  const d = dialog(`<h3>Relatório de ${esc(f.nome)}</h3><p class="small" style="margin-top:-4px">Com quem conversou e por quanto tempo. O tempo é aproximado (faixas de 5 minutos com mensagens). O conteúdo continua cifrado: ninguém além das crianças lê.</p><div class="row" id="rDias" style="justify-content:flex-start;flex-wrap:wrap"></div><div id="rCorpo"></div><div class="row"><button class="btn" data-x>Fechar</button></div>`);
+  d.querySelector('.card').style.width = 'min(560px,100%)';
+  const draw = () => {
+    d.querySelector('#rDias').innerHTML = R.map((x, i) => `<button class="btn ${i === k ? '' : 'sec'}" data-k="${i}" style="min-height:34px">${esc(nomeDia(x.dia))}</button>`).join('');
+    const x = R[k];
+    d.querySelector('#rCorpo').innerHTML = !x ? '<p class="small">Nenhuma conversa nos últimos 7 dias.</p>' : `<p style="margin:10px 0 6px"><b>${esc(nomeDia(x.dia))}:</b> cerca de <b>${fmtMin(x.minutos)}</b> conversando, com ${x.pessoas.length} ${x.pessoas.length === 1 ? 'pessoa' : 'pessoas'}.</p>
+      <div class="mlist">${x.pessoas.map(p => `<label style="justify-content:space-between;align-items:flex-start"><span><b>${esc(p.nome)}</b>${p.papel === 'responsavel' ? ' <span class="small">· responsável</span>' : ''}<br><span class="small">${p.enviadas} enviadas · ${p.recebidas} recebidas · das ${esc(p.de)} às ${esc(p.ate)}</span></span><b style="white-space:nowrap">~${fmtMin(p.minutos)}</b></label>`).join('')}</div>`;
+  };
+  d.querySelector('#rDias').onclick = e => { const b = e.target.closest('[data-k]'); if (b) { k = +b.dataset.k; draw(); } };
+  draw();
+}
+if (!DESKTOP && navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => {
+  if (!ME || !e.data) return;
+  if (e.data.t === 'alerta') carregarFamilia(true);
+  if (e.data.t === 'familia' && ehResp()) painelFamilia();
+});
+
 /* ----- responsável: painel da família ----- */
 const fmtVisto = ts => { if (!ts) return 'nunca'; const d = Date.parse(ts); if (Date.now() - d < 90000) return 'online agora'; return seenLabel(d); };
 const PLAT = { android: 'Android', ios: 'iPhone/iPad', windows: 'Windows', web: 'Navegador' };
@@ -1763,6 +1791,7 @@ async function painelFamilia() {
   let P;
   try { P = await rpc('bag3r_painel'); } catch (e) { toast(ferr(e)); return; }
   await carregarFamilia(true);
+  let alertas = []; try { alertas = await rpc('bag3r_alertas') || []; } catch {}
   const fs = P.filhos || [];
   const pedidos = [];
   for (const f of fs) for (const a of f.amigos || []) if (!a.ativa && !a.ok_meu_lado) pedidos.push({ f, a });
@@ -1784,6 +1813,7 @@ async function painelFamilia() {
          <p class="small" style="margin:6px 0 2px"><b>Grupos:</b></p>${rel.grupos.map(g => `<p class="small" style="margin:0 0 4px">• <b>${esc(g.nome)}</b>: ${g.membros.map(esc).join(', ')}</p>`).join('') || '<p class="small" style="margin:0">nenhum</p>'}</details>` : ''}
       <p class="small" style="margin:10px 0 4px"><b>Horário de uso:</b> ${(f.horarios || []).length ? f.horarios.map(r => 'bloqueado ' + esc(regraTxt(r))).join('; ') : 'sem limite'}</p>
       <div class="row" style="justify-content:flex-start">
+        <button class="btn" data-a="relatorio">Relatório do dia</button>
         <button class="btn sec" data-a="horario">Horários</button>
         <button class="btn sec" data-a="amizade">Pedir amizade por ele</button>
         <button class="btn sec" data-a="senha">Nova senha</button>
@@ -1794,6 +1824,7 @@ async function painelFamilia() {
     <p class="small" style="margin-top:-4px">Você vê com quem seus filhos falam e quando usam o Bag3r. O conteúdo das mensagens continua cifrado: nem você nem o servidor conseguem ler.</p>
     ${pedidos.length ? `<div class="regbox"><b>Pedidos de amizade (${pedidos.length})</b>${pedidos.map(({ f, a }) => `<div class="ped"><p style="margin:0 0 6px"><b>${esc(f.nome)}</b> e <b>${esc(a.nome)}</b> querem ser amigos.<br><span class="small">Pedido por ${esc(a.pedido_por)} · Responsáveis de ${esc(a.nome)}: ${esc((a.responsaveis_do_outro || []).join(', ') || 'nenhum')}${a.ok_outro_lado ? ' · já aprovado do outro lado' : ''}</span></p>
        <div class="row" style="justify-content:flex-start"><button class="btn" data-ap="${esc(f.id)}|${esc(a.id)}">Aprovar</button><button class="btn sec" data-rc="${esc(f.id)}|${esc(a.id)}">Recusar</button></div></div>`).join('')}</div>` : ''}
+    ${alertas.length ? `<details class="regbox"><summary style="cursor:pointer"><b>📣 Avisos de “Mostrar pro responsável” (${alertas.length})</b></summary>${alertas.slice(0, 10).map(a => `<p class="small" style="margin:6px 0 0">${esc(dataHora(a.em))} · ${TXT_ALERTA(a.crianca)}</p>`).join('')}</details>` : ''}
     ${fs.length ? (await Promise.all(fs.map(card))).join('') : '<p class="small">Nenhuma criança ligada a você ainda. Use <b>Convidar meu filho</b> ou <b>Vincular filho</b> abaixo.</p>'}
     <div class="menu1" style="margin-top:12px">
       <button data-g="crianca">Convidar meu filho (código de convite)</button>
@@ -1818,6 +1849,7 @@ async function painelFamilia() {
     if (a === 'reativar') status('ativo');
     if (a === 'pausar') confirmDlg(`Pausar a conta de ${f.nome}? Enquanto estiver pausada, só vai conseguir falar com os responsáveis.`, () => status('suspenso'));
     if (a === 'horario') { d.remove(); horariosDialog(f); }
+    if (a === 'relatorio') relatorioDialog(f);
     if (a === 'senha') { d.remove(); resetDialog(f.nome); }
     if (a === 'amizade') {
       const dd = dialog(`<h3>Pedir amizade por ${esc(f.nome)}</h3><form><label class="field"><span>Nome da outra criança no Bag3r</span><input class="inp" name="u" autocomplete="off"></label><p class="small">O seu lado já fica aprovado. Falta o responsável da outra criança aprovar.</p><div class="erro"></div><div class="row"><button type="button" class="btn sec" data-x>Cancelar</button><button class="btn">Pedir</button></div></form>`);
