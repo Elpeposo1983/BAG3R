@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.7';
+const VERSAO = '7.6.8';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -791,15 +791,41 @@ const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:1
 let CALL = null, RING = null;
 $('#vRemote').muted = true;
 function startRing(incoming) {
-  stopRing();
+  pararToque();
   try {
     const ac = new (window.AudioContext || window.webkitAudioContext)();
     const beep = () => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = incoming ? 880 : 440; g.gain.value = 0.08; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + (incoming ? 0.4 : 1)); };
     beep(); RING = { ac, t: setInterval(beep, incoming ? 1200 : 3000) };
-    if (incoming && navigator.vibrate) navigator.vibrate([400, 300, 400, 300, 400]);
+  } catch {}
+  // ligação recebida: o celular vibra o tempo todo enquanto toca (até atender, recusar ou cair)
+  if (incoming && navigator.vibrate) {
+    const vib = () => { try { navigator.vibrate([800, 400, 800, 1000]); } catch {} };
+    vib(); if (RING) RING.v = setInterval(vib, 3000); else RING = { v: setInterval(vib, 3000) };
+  }
+}
+function stopRing() { pararToque(); fecharAvisoLigacao(); }
+function pararToque() {
+  if (RING) { clearInterval(RING.t); clearInterval(RING.v); if (RING.ac) RING.ac.close().catch(() => {}); RING = null; }
+  try { navigator.vibrate && navigator.vibrate(0); } catch {}
+}
+// Aviso de ligação na tela (notificação que fica até atender ou recusar, com vibração)
+const VIB_LIG = [800, 400, 800, 400, 800, 400, 800, 400, 800];
+let AVISO_LIG = null;
+function avisoLigacao(c, video) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const title = video ? 'Bag3r · videochamada' : 'Bag3r · ligação';
+    const opt = { body: `${dn(c)} está ${video ? 'fazendo uma videochamada' : 'ligando'} para você. Toque para atender.`, icon: 'icone.png', badge: 'icone.png',
+      tag: 'bag3r-ligacao', renotify: true, requireInteraction: true, vibrate: VIB_LIG, silent: false };
+    if (!DESKTOP && navigator.serviceWorker) { navigator.serviceWorker.ready.then(r => r.showNotification(title, opt)).catch(() => {}); return; }
+    const n = new Notification(title, opt); n.onclick = () => { window.focus(); n.close(); };
+    AVISO_LIG = n;
   } catch {}
 }
-function stopRing() { if (RING) { clearInterval(RING.t); RING.ac.close().catch(() => {}); RING = null; } try { navigator.vibrate && navigator.vibrate(0); } catch {} }
+function fecharAvisoLigacao() {
+  if (AVISO_LIG) { try { AVISO_LIG.close(); } catch {} AVISO_LIG = null; }
+  try { if (!DESKTOP && navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.getNotifications({ tag: 'bag3r-ligacao' })).then(ns => ns.forEach(n => n.close())).catch(() => {}); } catch {}
+}
 // Marca d'água na videochamada: o navegador não deixa bloquear print de tela,
 // então quem tirar print leva junto o próprio nome, a data e a hora.
 let MARCA_T = null;
@@ -898,7 +924,8 @@ async function onCallSignal(b, mine) {
     if (!(await get('contacts', c.id))) await put('contacts', c);
     const C = CALL = { id: b.cid, chat: c, role: 'in', video: !!b.video, offer: b.sdp };
     showCall(c, b.video ? 'Videochamada recebida' : 'Ligação recebida', true); startRing(true);
-    notify(dn(c), b.video ? '📹 Videochamada' : '📞 Ligação');
+    // com o app em segundo plano a vibração do navegador não funciona: o aviso na tela vibra no lugar dela
+    if (document.hidden) avisoLigacao(c, b.video);
     C.timeout = setTimeout(() => { if (CALL === C && !C.accepted) { logCall(C, 'Chamada perdida'); cleanupCall(); } }, 45000);
   } else if (b.t === 'callans') {
     const C = CALL; if (!C || C.id !== b.cid || C.role !== 'out' || C.answered) return;

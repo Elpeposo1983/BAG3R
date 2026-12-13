@@ -2,6 +2,7 @@
 // O aviso de mensagem vai vazio: o servidor não sabe o conteúdo nem quem mandou.
 // O alerta do "Mostrar pro responsável" e o aviso do relatório do dia levam só {t:'alerta'|'relatorio'}
 // (cifrado para o aparelho), para a notificação mostrar o texto certo. Não dizem quem nem qual conversa.
+// O aviso de ligação recebida (envelope kind 'c') leva só {t:'lig'}: o celular mostra "Alguém está te ligando" e vibra.
 // O aviso de videochamada entre crianças leva o texto "<criança> iniciou uma chamada de vídeo com <outra>.".
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -67,14 +68,15 @@ Deno.serve(async (req) => {
     ? await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device, p_alerta: true })
     : await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device });
   if (alvos.error) return new Response('nao_autorizado', { status: 401 });
+  const lig = !alerta && body.kind === 'c';
   let enviados = 0;
   for (const s of (alvos.data as any[]) ?? []) {
     try {
       const { t, k } = await jwt(new URL(s.endpoint).origin);
-      const headers: Record<string, string> = { TTL: '86400', Urgency: 'high', Authorization: `vapid t=${t}, k=${k}` };
+      const headers: Record<string, string> = { TTL: lig ? '60' : '86400', Urgency: 'high', Authorization: `vapid t=${t}, k=${k}` };
       let corpo: Uint8Array | null = null;
-      if (alerta && s.p256dh && s.auth) {
-        corpo = await cifrar(JSON.stringify({ t: body.tipo, txt: typeof body.texto === 'string' ? body.texto.slice(0, 200) : undefined }), s.p256dh, s.auth);
+      if ((alerta || lig) && s.p256dh && s.auth) {
+        corpo = await cifrar(JSON.stringify(lig ? { t: 'lig' } : { t: body.tipo, txt: typeof body.texto === 'string' ? body.texto.slice(0, 200) : undefined }), s.p256dh, s.auth);
         headers['Content-Encoding'] = 'aes128gcm'; headers['Content-Type'] = 'application/octet-stream';
       } else headers['Content-Length'] = '0';
       const r = await fetch(s.endpoint, { method: 'POST', headers, body: corpo });
