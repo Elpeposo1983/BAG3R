@@ -64,11 +64,13 @@ Deno.serve(async (req) => {
   if (!secret) return new Response('nao_autorizado', { status: 401 });
   let body: any; try { body = await req.json(); } catch { return new Response('json', { status: 400 }); }
   const alerta = ['alerta', 'relatorio', 'chamada', 'aviso'].includes(body.tipo);
-  const alvos = alerta
+  // ligação recebida: vai sempre, sem o intervalo de 15 s e mesmo que o aparelho tenha sido visto há pouco
+  // (quem acabou de fechar o app ainda conta como online por 45 s). O app aberto não mostra o aviso duas vezes.
+  const lig = !alerta && body.kind === 'c';
+  const alvos = alerta || lig
     ? await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device, p_alerta: true })
     : await admin.rpc('bag3r_aviso_alvos', { p_secret: secret, p_device: body.device });
   if (alvos.error) return new Response('nao_autorizado', { status: 401 });
-  const lig = !alerta && body.kind === 'c';
   let enviados = 0;
   for (const s of (alvos.data as any[]) ?? []) {
     try {
