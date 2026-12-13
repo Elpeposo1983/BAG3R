@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.6.9';
+const VERSAO = '7.7.0';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -789,6 +789,20 @@ $('#bGames').onclick = async () => { const c = await get('contacts', CUR); if (c
 /* ---------- chamadas de voz e vídeo ---------- */
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 let CALL = null, RING = null;
+// "Atender"/"Recusar" tocado no aviso de ligação com o app fechado: o app abre com ?atender ou ?recusar
+// e responde a ligação assim que ela chegar (vale por 60 s)
+let RESPOSTA_LIG = null;
+{ const q = new URLSearchParams(location.search), a = q.has('atender') ? 'atender' : q.has('recusar') ? 'recusar' : null;
+  if (a) { RESPOSTA_LIG = { a, ate: Date.now() + 60000 }; q.delete(a); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '')); } }
+function responderLigacao(a) {
+  const C = CALL;
+  if (!C || C.role !== 'in' || C.accepted) { RESPOSTA_LIG = { a, ate: Date.now() + 60000 }; return; }
+  RESPOSTA_LIG = null;
+  if (a === 'atender') $('#cAccept').onclick(); else endCall(null, true, 'recusou');
+}
+if (!DESKTOP && navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => {
+  if (e.data && (e.data.t === 'atender' || e.data.t === 'recusar')) responderLigacao(e.data.t);
+});
 $('#vRemote').muted = true;
 function startRing(incoming) {
   pararToque();
@@ -816,7 +830,8 @@ function avisoLigacao(c, video) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const title = video ? 'Bag3r · videochamada' : 'Bag3r · ligação';
     const opt = { body: `${dn(c)} está ${video ? 'fazendo uma videochamada' : 'ligando'} para você. Toque para atender.`, icon: 'icone.png', badge: 'icone.png',
-      tag: 'bag3r-ligacao', renotify: true, requireInteraction: true, vibrate: VIB_LIG, silent: false };
+      tag: 'bag3r-ligacao', renotify: true, requireInteraction: true, vibrate: VIB_LIG, silent: false,
+      actions: [{ action: 'atender', title: '✅ Atender' }, { action: 'recusar', title: '❌ Recusar' }] };
     if (!DESKTOP && navigator.serviceWorker) { navigator.serviceWorker.ready.then(r => r.showNotification(title, opt)).catch(() => {}); return; }
     const n = new Notification(title, opt); n.onclick = () => { window.focus(); n.close(); };
     AVISO_LIG = n;
@@ -925,7 +940,8 @@ async function onCallSignal(b, mine) {
     const C = CALL = { id: b.cid, chat: c, role: 'in', video: !!b.video, offer: b.sdp };
     showCall(c, b.video ? 'Videochamada recebida' : 'Ligação recebida', true); startRing(true);
     // com o app em segundo plano a vibração do navegador não funciona: o aviso na tela vibra no lugar dela
-    if (document.hidden) avisoLigacao(c, b.video);
+    if (RESPOSTA_LIG && Date.now() < RESPOSTA_LIG.ate) { const a = RESPOSTA_LIG.a; RESPOSTA_LIG = null; setTimeout(() => responderLigacao(a), 0); }
+    else if (document.hidden) avisoLigacao(c, b.video);
     C.timeout = setTimeout(() => { if (CALL === C && !C.accepted) { logCall(C, 'Chamada perdida'); cleanupCall(); } }, 45000);
   } else if (b.t === 'callans') {
     const C = CALL; if (!C || C.id !== b.cid || C.role !== 'out' || C.answered) return;
