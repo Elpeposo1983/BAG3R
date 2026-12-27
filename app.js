@@ -2,7 +2,7 @@
 // histórico, contatos e chaves privadas ficam neste computador.
 'use strict';
 {
-const VERSAO = '7.7.0';
+const VERSAO = '7.7.1';
 const SB_URL = 'https://kilrigxkhxhuqxdwenqn.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtpbHJpZ3hraHhodXF4ZHdlbnFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MDM3NzksImV4cCI6MjExMjI3OTc3OX0.FvQCsZ_hfW3iMCFUQksqHplivhlFEu0wY7iF1IPnb68';
 const $ = s => document.querySelector(s);
@@ -471,7 +471,32 @@ function dayLabel(ts) {
 }
 async function blobUrl(id) { if (urls.has(id)) return urls.get(id); const b = await get('blobs', id); if (!b) return ''; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
 
-const ciHtml = c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(dn(c))}${c.resp ? ' · responsável' : c.filho ? ' · filho' : ''}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
+// Foguinho (🔥, conversa de dois) e pipoca (🍿, grupo): dias seguidos de conversa, como no TikTok.
+// Dois: o dia conta quando os dois mandaram mensagem. Grupo: quando pelo menos 2 pessoas mandaram.
+// Se hoje ainda não contou mas ontem sim, a sequência continua viva com ⏳ até o fim do dia.
+const FOGO = new Map();
+const CONTA_FOGO = new Set(['msg', 'img', 'audio', 'video', 'file', 'sticker', 'loc', 'poll', 'duel', 'duelres']);
+const diaDe = ts => { const d = new Date(ts); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+const diaAntes = (ts, n) => { const d = new Date(ts); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime(); };
+async function calcFogo(c) {
+  const k = FOGO.get(c.id), hoje = diaDe(agora());
+  if (k && k.last === c.last && k.hoje === hoje) return k.v;
+  const quem = new Map();
+  for (const m of await byChat(c.id)) {
+    if (!CONTA_FOGO.has(m.t) || !m.ts) continue;
+    const d = diaDe(m.ts); if (!quem.has(d)) quem.set(d, new Set());
+    quem.get(d).add(m.mine ? ME.uid : (m.from || 'outro'));
+  }
+  const conta = d => { const q = quem.get(d); return !!q && (c.group ? q.size >= 2 : q.has(ME.uid) && q.size >= 2); };
+  const t = agora(); let ini = conta(hoje) ? 0 : conta(diaDe(diaAntes(t, 1))) ? 1 : -1, n = 0;
+  if (ini >= 0) while (conta(diaDe(diaAntes(t, ini + n)))) n++;
+  const v = n >= 2 ? { n, risco: ini === 1, ico: c.group ? '🍿' : '🔥' } : null;
+  FOGO.set(c.id, { last: c.last, hoje, v });
+  return v;
+}
+function fogoTopo(c) { calcFogo(c).then(v => { const e = $('#cName'); if (CUR !== c.id) return; e.querySelector('.fogo')?.remove(); if (v && !c.blocked && !c.left) e.insertAdjacentHTML('beforeend', fogoHtml(v)); }); }
+const fogoHtml = v => v ? ` <span class="fogo" title="${v.n} dias seguidos${v.risco ? ' · conversem hoje para não apagar' : ''}">${v.ico}${v.n}${v.risco ? '⏳' : ''}</span>` : '';
+const ciHtml = c => `<button class="ci${c.id === CUR ? ' on' : ''}" data-id="${esc(c.id)}"><div class="av" style="background:${color(c.id)}">${avInner(c)}</div><div class="t"><b>${esc(dn(c))}${fogoHtml(c.fogo)}${c.resp ? ' · responsável' : c.filho ? ' · filho' : ''}${c.blocked ? ' · bloqueado' : ''}</b><small>${esc(c.preview || '')}</small></div>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
 async function renderList() {
   if (!DB) return;
   const cs = (await all('contacts')).sort((a, b) => (b.last || 0) - (a.last || 0));
@@ -480,12 +505,14 @@ async function renderList() {
   if ($('#q').value.trim()) return doSearch();
   const el = $('#chats');
   if (!cs.length) { el.innerHTML = '<div class="empty">Nenhuma conversa ainda.<br>Toque em <b>+</b> e digite o nome de usuário da pessoa, ou crie um grupo.</div>'; return; }
+  for (const c of cs) c.fogo = c.blocked || c.left ? null : await calcFogo(c);
   el.innerHTML = cs.map(ciHtml).join('');
+  const atual = CUR && cs.find(c => c.id === CUR); if (atual) fogoTopo(atual);
 }
 $('#chats').addEventListener('click', async e => { const b = e.target.closest('.ci'); if (!b) return; await openChat(b.dataset.id); if (b.dataset.m) setTimeout(() => jumpTo(b.dataset.m), 150); });
 
 function headerFor(c) {
-  $('#cName').textContent = dn(c); $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
+  $('#cName').textContent = dn(c); fogoTopo(c); $('#cAv').innerHTML = avInner(c); $('#cAv').style.background = color(c.id);
   $('#chatv .who small').textContent = c.group ? `${(c.members || []).length} participantes` : 'criptografado de ponta a ponta';
   $('#bVoice').hidden = !!c.group; $('#bVideo').hidden = !!c.group || !pode('camera'); $('#bMic').hidden = !pode('audio');
   const bb = $('#blockbar');
